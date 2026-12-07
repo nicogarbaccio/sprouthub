@@ -81,7 +81,9 @@ const MyPlantDetails = () => {
 
   const { insights: pendingInsights, analysis, refreshAnalysis } = useWateringPatternAnalysis({
     plantId: plant?.id,
-    autoRefresh: false,
+    // Without this nothing ever loaded the analysis here, so the rhythm tile always read
+    // "Learning your rhythm" and the tips button never appeared
+    autoRefresh: true,
   });
 
   const { addJournalEntry } = useJournalEntries();
