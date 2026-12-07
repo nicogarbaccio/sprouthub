@@ -458,12 +458,33 @@ interface ProcessedPost {
   plantMatches: { name: string; score: number }[];
 }
 
+/** The project's secret API keys (sb_secret_...), keyed by name. */
+function getSecretKeys(): string[] {
+  const raw = Deno.env.get('SUPABASE_SECRET_KEYS');
+  if (!raw) return [];
+  try {
+    return Object.values(JSON.parse(raw) as Record<string, string>);
+  } catch {
+    return [];
+  }
+}
+
+function timingSafeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
 // ─── Main Handler ────────────────────────────────────────────────────────────
 
 Deno.serve(async (req: Request) => {
   try {
-    const authHeader = req.headers.get('Authorization');
-    if (!authHeader?.startsWith('Bearer ')) {
+    // Only callers holding a secret key (the GitHub Actions cron) may trigger
+    // a fetch; the publishable key is public, so it must not be enough.
+    const secretKeys = getSecretKeys();
+    const apiKey = req.headers.get('apikey') ?? '';
+    if (!apiKey || !secretKeys.some((key) => timingSafeEqual(apiKey, key))) {
       return new Response(
         JSON.stringify({ error: 'Unauthorized' }),
         { status: 401, headers: { 'Content-Type': 'application/json' } }
@@ -471,8 +492,7 @@ Deno.serve(async (req: Request) => {
     }
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
-    const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
-    const supabase = createClient(supabaseUrl, supabaseServiceKey);
+    const supabase = createClient(supabaseUrl, apiKey);
 
     console.log('Starting blog post fetch job...');
 
