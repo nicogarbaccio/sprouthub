@@ -244,7 +244,13 @@ const SEVERITY_TONE: Record<string, { classes: string; icon: React.ElementType }
 function patternSummary(analysis: WateringPatternAnalysis | null, insufficient: boolean, plantName: string) {
   if (!analysis) return { icon: Brain, classes: 'bg-card text-foreground', message: `Care tips for ${plantName}` };
   if (insufficient) {
-    return { icon: Calendar, classes: 'bg-card text-foreground', message: `Still learning ${plantName}'s watering pattern.` };
+    return {
+      icon: Calendar,
+      classes: 'bg-card text-foreground',
+      message: analysis.scheduleChangedAt
+        ? `Trying out ${plantName}'s new schedule.`
+        : `Still learning ${plantName}'s watering pattern.`,
+    };
   }
   switch (analysis.pattern) {
     case 'consistent':
@@ -262,6 +268,16 @@ function patternSummary(analysis: WateringPatternAnalysis | null, insufficient: 
 
 /** What to say when there are no suggestions left to show */
 function emptyState(analysis: WateringPatternAnalysis | null, insufficient: boolean, plantName: string) {
+  if (insufficient && analysis?.scheduleChangedAt) {
+    return {
+      icon: Calendar,
+      iconClasses: 'bg-field text-foreground',
+      title: 'Giving the new schedule a chance',
+      body: [
+        `${plantName} is on a new schedule of every ${analysis.currentSchedule} days. We'll only suggest another change once you've watered a few times on it, so it's judged on how it actually goes.`,
+      ],
+    };
+  }
   if (insufficient) {
     return {
       icon: Calendar,

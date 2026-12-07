@@ -17,9 +17,94 @@ import { hookLogger } from '@/utils/hookLogging';
 
 const HOOK_NAME = 'useWateringPatternAnalysis';
 
+/** How much history every analysis sees, wherever it runs */
+export const PATTERN_RECORDS_PER_PLANT = 20;
+
+/**
+ * Everything the analyzer needs for each plant, in three requests however many plants.
+ *
+ * Every place that shows care tips (plant card, post-watering tips, dashboard banner, plant
+ * details, watering history) loads through here, so they all judge a plant by the same
+ * history, the same schedule-change and seasonal cut-offs, and the same holds. They used to
+ * load differently (10, 15 or 20 records; some without the seasonal cut-off or the review
+ * cooldown), which is how a tip could reappear in one place right after it was dealt with in
+ * another. Plants that couldn't be loaded are missing from the map.
+ */
+export async function loadPatternData(
+  plantIds: string[],
+  analysisDate: Date = new Date()
+): Promise<Map<string, WateringPatternData>> {
+  const result = new Map<string, WateringPatternData>();
+  if (plantIds.length === 0) return result;
+
+  const [recordsResult, plantsResult, seasonalResult] = await Promise.all([
+    supabase.rpc('recent_watering_records', { p_plant_ids: plantIds, p_per_plant: PATTERN_RECORDS_PER_PLANT }),
+    supabase
+      .from('user_plants')
+      .select('id, suggested_watering_days, last_schedule_review, schedule_changed_at, previous_watering_days')
+      .in('id', plantIds),
+    supabase
+      .from('plant_seasonal_schedules')
+      .select('plant_id, applied_at')
+      .in('plant_id', plantIds)
+      .not('applied_at', 'is', null)
+      .order('applied_at', { ascending: false }),
+  ]);
+  if (recordsResult.error) throw recordsResult.error;
+  if (plantsResult.error) throw plantsResult.error;
+  if (seasonalResult.error) {
+    // The seasonal cut-off refines the analysis but isn't essential to it
+    hookLogger.warn(HOOK_NAME, 'Could not fetch seasonal transition dates', { error: seasonalResult.error });
+  }
+
+  // Newest first from the function, so each plant's list keeps that order
+  const recordsByPlant = new Map<string, WateringRecordForAnalysis[]>();
+  for (const { plant_id, ...record } of recordsResult.data ?? []) {
+    const list = recordsByPlant.get(plant_id) ?? [];
+    list.push(record);
+    recordsByPlant.set(plant_id, list);
+  }
+
+  // Rows are newest first, so the first one seen per plant is its latest transition
+  const latestTransitionByPlant = new Map<string, string>();
+  for (const row of seasonalResult.data ?? []) {
+    if (row.applied_at && !latestTransitionByPlant.has(row.plant_id)) {
+      latestTransitionByPlant.set(row.plant_id, row.applied_at);
+    }
+  }
+
+  const toDate = (value: string | null | undefined) => (value ? new Date(value) : undefined);
+  for (const plant of plantsResult.data ?? []) {
+    result.set(plant.id, {
+      plantId: plant.id,
+      records: recordsByPlant.get(plant.id) ?? [],
+      suggestedDays: plant.suggested_watering_days || 7,
+      analysisDate,
+      lastSeasonalTransitionDate: toDate(latestTransitionByPlant.get(plant.id)),
+      scheduleChangedAt: toDate(plant.schedule_changed_at),
+      previousScheduleDays: plant.previous_watering_days,
+      lastScheduleReviewAt: toDate(plant.last_schedule_review),
+    });
+  }
+  return result;
+}
+
+/** Loads and analyzes one plant; null if the plant couldn't be loaded */
+async function loadAndAnalyze(plantId: string): Promise<WateringPatternData & { analysis: WateringPatternAnalysis } | null> {
+  const data = (await loadPatternData([plantId])).get(plantId);
+  if (!data) return null;
+  return { ...data, analysis: wateringPatternAnalyzer.analyzePattern(data) };
+}
+
 interface UseWateringPatternAnalysisOptions {
   plantId?: string;
   autoRefresh?: boolean;
+  /**
+   * Re-runs the analysis whenever this changes (with autoRefresh). Pass whatever the analysis
+   * depends on that can change while the component stays mounted, such as the schedule and
+   * the last watering, so a tip that was just applied doesn't linger until a reload.
+   */
+  refreshKey?: string | number;
   enableRealTimeUpdates?: boolean;
 }
 
@@ -37,7 +122,7 @@ interface UseWateringPatternAnalysisReturn {
 export function useWateringPatternAnalysis(
   options: UseWateringPatternAnalysisOptions = {}
 ): UseWateringPatternAnalysisReturn {
-  const { plantId, autoRefresh = true, enableRealTimeUpdates = false } = options;
+  const { plantId, autoRefresh = true, enableRealTimeUpdates = false, refreshKey } = options;
   const { toast } = useToast();
 
   const [analysis, setAnalysis] = useState<WateringPatternAnalysis | null>(null);
@@ -60,90 +145,13 @@ export function useWateringPatternAnalysis(
   }, [analysis]);
 
   /**
-   * Fetch watering records for a plant
-   */
-  const fetchWateringRecords = useCallback(async (targetPlantId: string): Promise<WateringRecordForAnalysis[]> => {
-    const { data, error } = await supabase
-      .from('watering_records')
-      .select('id, watered_at, notes, record_type')
-      .eq('plant_id', targetPlantId)
-      .order('watered_at', { ascending: false })
-      .limit(20); // Get last 20 records for analysis
-
-    if (error) {
-      hookLogger.error(HOOK_NAME, 'Error fetching watering records:', error);
-      throw new Error('Failed to fetch watering records');
-    }
-
-    return data || [];
-  }, []);
-
-  /**
-   * Fetch plant details including suggested watering days
-   */
-  const fetchPlantDetails = useCallback(async (targetPlantId: string) => {
-    const { data, error } = await supabase
-      .from('user_plants')
-      .select('suggested_watering_days')
-      .eq('id', targetPlantId)
-      .single();
-
-    if (error) {
-      hookLogger.error(HOOK_NAME, 'Error fetching plant details:', error);
-      throw new Error('Failed to fetch plant details');
-    }
-
-    return data?.suggested_watering_days || 7;
-  }, []);
-
-  /**
-   * Fetch the most recent seasonal transition date for a plant.
-   * This is when the schedule was last seasonally adjusted — used to clip
-   * the analysis window so we don't mix pre/post-seasonal data.
-   */
-  const fetchLastSeasonalTransition = useCallback(async (targetPlantId: string): Promise<Date | undefined> => {
-    const { data, error } = await supabase
-      .from('plant_seasonal_schedules')
-      .select('applied_at')
-      .eq('plant_id', targetPlantId)
-      .not('applied_at', 'is', null)
-      .order('applied_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-
-    if (error) {
-      hookLogger.warn(HOOK_NAME, 'Could not fetch seasonal transition date', { error });
-      return undefined;
-    }
-
-    return data?.applied_at ? new Date(data.applied_at) : undefined;
-  }, []);
-
-  /**
    * Perform pattern analysis for a single plant
    */
   const analyzePatternForPlant = useCallback(async (targetPlantId: string): Promise<WateringPatternAnalysis> => {
-    try {
-      const [records, suggestedDays, lastSeasonalTransitionDate] = await Promise.all([
-        fetchWateringRecords(targetPlantId),
-        fetchPlantDetails(targetPlantId),
-        fetchLastSeasonalTransition(targetPlantId),
-      ]);
-
-      const analysisData: WateringPatternData = {
-        plantId: targetPlantId,
-        records,
-        suggestedDays,
-        analysisDate: new Date(),
-        lastSeasonalTransitionDate,
-      };
-
-      return wateringPatternAnalyzer.analyzePattern(analysisData);
-    } catch (err) {
-      hookLogger.error(HOOK_NAME, 'Error analyzing pattern for plant:', err);
-      throw err;
-    }
-  }, [fetchWateringRecords, fetchPlantDetails, fetchLastSeasonalTransition]);
+    const loaded = await loadAndAnalyze(targetPlantId);
+    if (!loaded) throw new Error('Failed to fetch plant details');
+    return loaded.analysis;
+  }, []);
 
   /**
    * Refresh analysis for current plant
@@ -155,26 +163,11 @@ export function useWateringPatternAnalysis(
     setError(null);
 
     try {
-      const [records, suggestedDays, lastSeasonalTransitionDate] = await Promise.all([
-        fetchWateringRecords(plantId),
-        fetchPlantDetails(plantId),
-        fetchLastSeasonalTransition(plantId),
-      ]);
+      const loaded = await loadAndAnalyze(plantId);
+      if (!loaded) throw new Error('Failed to fetch plant details');
 
-      // Generate analysis
-      const analysisData: WateringPatternData = {
-        plantId,
-        records,
-        suggestedDays,
-        analysisDate: new Date(),
-        lastSeasonalTransitionDate,
-      };
-
-      const newAnalysis = wateringPatternAnalyzer.analyzePattern(analysisData);
-      const newStats = wateringPatternAnalyzer.getAnalysisStats(records, new Date());
-
-      setAnalysis(newAnalysis);
-      setStats(newStats);
+      setAnalysis(loaded.analysis);
+      setStats(wateringPatternAnalyzer.getAnalysisStats(loaded.records, loaded.analysisDate));
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : 'Failed to analyze watering pattern';
       setError(errorMessage);
@@ -186,7 +179,7 @@ export function useWateringPatternAnalysis(
     } finally {
       setIsLoading(false);
     }
-  }, [plantId, fetchWateringRecords, fetchPlantDetails, fetchLastSeasonalTransition, toast]);
+  }, [plantId, toast]);
 
   // Update ref when refreshAnalysis changes
   useEffect(() => {
@@ -255,13 +248,13 @@ export function useWateringPatternAnalysis(
   }, [plantId, enableRealTimeUpdates, autoRefresh]); // refreshAnalysis accessed via ref to prevent re-subscription
 
   /**
-   * Initial analysis load
+   * Load on mount, and again whenever refreshKey says the inputs changed
    */
   useEffect(() => {
     if (plantId && autoRefresh) {
       refreshAnalysis();
     }
-  }, [plantId, autoRefresh, refreshAnalysis]);
+  }, [plantId, autoRefresh, refreshAnalysis, refreshKey]);
 
   /**
    * Clear analysis when plantId changes
@@ -298,29 +291,9 @@ export function useQuickPatternAnalysis() {
     setIsAnalyzing(true);
     
     try {
-      const { data: records } = await supabase
-        .from('watering_records')
-        .select('id, watered_at, notes, record_type')
-        .eq('plant_id', plantId)
-        .order('watered_at', { ascending: false })
-        .limit(10);
-
-      const { data: plant } = await supabase
-        .from('user_plants')
-        .select('suggested_watering_days')
-        .eq('id', plantId)
-        .single();
-
-      if (!records || !plant) return null;
-
-      const analysisData: WateringPatternData = {
-        plantId,
-        records,
-        suggestedDays: plant.suggested_watering_days || 7,
-        analysisDate: new Date(),
-      };
-
-      return wateringPatternAnalyzer.analyzePattern(analysisData);
+      // Same inputs as every other tips surface, including the schedule-change cut-off and
+      // holds; this one used to skip them, so a tip could pop up right after a change.
+      return (await loadAndAnalyze(plantId))?.analysis ?? null;
     } catch (error) {
       hookLogger.error(HOOK_NAME, 'Quick analysis error:', error);
       return null;
@@ -359,69 +332,15 @@ export function useBulkPatternAnalysis(plantIds: string[]) {
 
     try {
       // Three requests for all plants together, rather than three per plant
-      const [recordsResult, plantsResult, seasonalResult] = await Promise.all([
-        supabase.rpc('recent_watering_records', { p_plant_ids: plantIds, p_per_plant: 15 }),
-        supabase
-          .from('user_plants')
-          .select('id, suggested_watering_days, last_schedule_review')
-          .in('id', plantIds),
-        supabase
-          .from('plant_seasonal_schedules')
-          .select('plant_id, applied_at')
-          .in('plant_id', plantIds)
-          .not('applied_at', 'is', null)
-          .order('applied_at', { ascending: false }),
-      ]);
-      if (recordsResult.error) throw recordsResult.error;
-      if (plantsResult.error) throw plantsResult.error;
-      if (seasonalResult.error) throw seasonalResult.error;
-
-      // Newest first from the function, so each plant's list keeps that order
-      const recordsByPlant = new Map<string, { id: string; watered_at: string; notes: string | null; record_type: string | null }[]>();
-      for (const { plant_id, ...record } of recordsResult.data ?? []) {
-        const list = recordsByPlant.get(plant_id) ?? [];
-        list.push(record);
-        recordsByPlant.set(plant_id, list);
-      }
-      const plantById = new Map((plantsResult.data ?? []).map((p) => [p.id, p]));
-      // Rows are newest first, so the first one seen per plant is its latest transition
-      const latestTransitionByPlant = new Map<string, string>();
-      for (const row of seasonalResult.data ?? []) {
-        if (row.applied_at && !latestTransitionByPlant.has(row.plant_id)) {
-          latestTransitionByPlant.set(row.plant_id, row.applied_at);
-        }
-      }
+      const dataByPlant = await loadPatternData(plantIds);
 
       const results = await Promise.allSettled(
         plantIds.map(async (plantId) => {
-          const records = recordsByPlant.get(plantId) ?? [];
-          const plant = plantById.get(plantId);
-          const seasonalRow = latestTransitionByPlant.has(plantId)
-            ? { applied_at: latestTransitionByPlant.get(plantId)! }
-            : null;
+          const analysisData = dataByPlant.get(plantId);
+          if (!analysisData) return null;
 
-          if (!plant) return null;
-
-          // Skip plants that had a seasonal schedule review recently (within 14 days)
-          // This prevents smart suggestions from immediately contradicting seasonal adjustments
-          if (plant.last_schedule_review) {
-            const reviewDate = new Date(plant.last_schedule_review);
-            const daysSinceReview = (Date.now() - reviewDate.getTime()) / (1000 * 60 * 60 * 24);
-            if (daysSinceReview < 14) return null;
-          }
-
-          const lastSeasonalTransitionDate = seasonalRow?.applied_at
-            ? new Date(seasonalRow.applied_at)
-            : undefined;
-
-          const analysisData: WateringPatternData = {
-            plantId,
-            records,
-            suggestedDays: plant.suggested_watering_days || 7,
-            analysisDate: new Date(),
-            lastSeasonalTransitionDate,
-          };
-
+          // Holds (recent seasonal review, recent schedule change) are applied by the analyzer,
+          // the same as everywhere else tips are shown
           const analysis = wateringPatternAnalyzer.analyzePattern(analysisData);
           const insights = wateringPatternAnalyzer.generateInsights(analysis);
 

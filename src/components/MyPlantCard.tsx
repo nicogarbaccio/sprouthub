@@ -107,6 +107,9 @@ const MyPlantCard = ({
   const { insights: pendingInsights } = useWateringPatternAnalysis({
     plantId: id,
     autoRefresh: true,
+    // The card stays mounted when its plant is watered or its schedule changes (applying a
+    // tip here, or anywhere else); re-analyze so the tip badge reflects the new state
+    refreshKey: `${suggestedWateringDays}|${lastWateredDate ?? ""}`,
   });
 
   const { filterDismissed, reload: reloadDismissedInsights, dismissInsight } = useDismissedInsights(id);
@@ -188,7 +191,8 @@ const MyPlantCard = ({
           const insights = wateringPatternAnalyzer.generateInsights(analysis);
           setPatternInsights(insights);
 
-          const hasActionableInsights = insights.some((insight) => insight.actionable);
+          // Tips dismissed for this plant don't count as a reason to pop the sheet open
+          const hasActionableInsights = filterDismissed(insights).some((insight) => insight.actionable);
           const isConsistentPattern = analysis.pattern === "consistent";
 
           if (hasActionableInsights || isConsistentPattern) {

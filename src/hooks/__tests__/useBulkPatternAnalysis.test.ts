@@ -27,6 +27,8 @@ describe('useBulkPatternAnalysis', () => {
 
   it('loads every plant with three requests and analyzes each plant with its own data', async () => {
     const latestTransition = daysAgo(20);
+    const scheduleChange = daysAgo(4);
+    const reviewed = daysAgo(2);
     vi.mocked(supabase.rpc).mockResolvedValue({
       data: [
         { plant_id: 'a', id: 'r1', watered_at: daysAgo(1), notes: null, record_type: 'watering' },
@@ -39,10 +41,10 @@ describe('useBulkPatternAnalysis', () => {
       table === 'user_plants'
         ? chain({
             data: [
-              { id: 'a', suggested_watering_days: 7, last_schedule_review: null },
-              { id: 'b', suggested_watering_days: 10, last_schedule_review: null },
-              // Reviewed recently, so it's skipped
-              { id: 'c', suggested_watering_days: 5, last_schedule_review: daysAgo(2) },
+              { id: 'a', suggested_watering_days: 7, last_schedule_review: null, schedule_changed_at: null, previous_watering_days: null },
+              { id: 'b', suggested_watering_days: 10, last_schedule_review: null, schedule_changed_at: scheduleChange, previous_watering_days: 7 },
+              // Reviewed recently: still analyzed, and the analyzer holds its schedule suggestions
+              { id: 'c', suggested_watering_days: 5, last_schedule_review: reviewed, schedule_changed_at: null, previous_watering_days: null },
             ],
             error: null,
           })
@@ -56,11 +58,11 @@ describe('useBulkPatternAnalysis', () => {
     const analyze = vi.spyOn(wateringPatternAnalyzer, 'analyzePattern');
 
     const { result } = renderHook(() => useBulkPatternAnalysis(['a', 'b', 'c']));
-    await waitFor(() => expect(analyze).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(analyze).toHaveBeenCalledTimes(3));
     await waitFor(() => expect(result.current.isLoading).toBe(false));
 
     expect(supabase.rpc).toHaveBeenCalledTimes(1);
-    expect(supabase.rpc).toHaveBeenCalledWith('recent_watering_records', { p_plant_ids: ['a', 'b', 'c'], p_per_plant: 15 });
+    expect(supabase.rpc).toHaveBeenCalledWith('recent_watering_records', { p_plant_ids: ['a', 'b', 'c'], p_per_plant: 20 });
     expect(supabase.from).toHaveBeenCalledTimes(2);
 
     const byPlant = Object.fromEntries(analyze.mock.calls.map(([data]) => [data.plantId, data]));
@@ -71,6 +73,10 @@ describe('useBulkPatternAnalysis', () => {
     expect(byPlant.b.suggestedDays).toBe(10);
     // The newest transition wins
     expect(byPlant.b.lastSeasonalTransitionDate?.toISOString()).toBe(latestTransition);
-    expect(byPlant.c).toBeUndefined();
+    // The schedule-change inputs reach the analyzer
+    expect(byPlant.a.scheduleChangedAt).toBeUndefined();
+    expect(byPlant.b.scheduleChangedAt?.toISOString()).toBe(scheduleChange);
+    expect(byPlant.b.previousScheduleDays).toBe(7);
+    expect(byPlant.c.lastScheduleReviewAt?.toISOString()).toBe(reviewed);
   });
 });

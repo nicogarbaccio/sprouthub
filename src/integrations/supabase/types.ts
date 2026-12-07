@@ -710,7 +710,9 @@ export type Database = {
           nickname: string
           plant_type: string
           postponement_count: number | null
+          previous_watering_days: number | null
           room: string | null
+          schedule_changed_at: string | null
           suggested_watering_days: number | null
           updated_at: string
           user_id: string
@@ -728,7 +730,9 @@ export type Database = {
           nickname: string
           plant_type: string
           postponement_count?: number | null
+          previous_watering_days?: number | null
           room?: string | null
+          schedule_changed_at?: string | null
           suggested_watering_days?: number | null
           updated_at?: string
           user_id: string
@@ -746,7 +750,9 @@ export type Database = {
           nickname?: string
           plant_type?: string
           postponement_count?: number | null
+          previous_watering_days?: number | null
           room?: string | null
+          schedule_changed_at?: string | null
           suggested_watering_days?: number | null
           updated_at?: string
           user_id?: string

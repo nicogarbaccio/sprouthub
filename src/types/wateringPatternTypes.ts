@@ -9,6 +9,8 @@ export interface WateringPatternAnalysis {
   pattern: 'early' | 'late' | 'consistent' | 'irregular';
   confidence: 'low' | 'medium' | 'high';
   suggestedAdjustment?: number;
+  /** Why `suggestedAdjustment` was suggested; set whenever it is */
+  adjustmentReasoning?: string[];
   reasoning: string[];
   /** Health observations logged during late waterings, used to contextualise suggestions */
   healthObservationContext?: {
@@ -22,8 +24,13 @@ export interface WateringPatternAnalysis {
     averageDelayDays: number;  // avg days past scheduled due date at time of postponement
     isSignificant: boolean;    // count >= 3 AND averageDelayDays >= 2
   };
-  /** Set when the analysis window was clipped to a seasonal boundary */
+  /** Set when the analysis window was clipped to a seasonal boundary or a schedule change */
   analysisWindowNote?: string;
+  /**
+   * When the schedule last changed, if that is recent enough to have clipped the evidence.
+   * Only waterings and postponements logged since then are judged against the current schedule.
+   */
+  scheduleChangedAt?: string;
 }
 
 export interface WateringPatternData {
@@ -33,6 +40,19 @@ export interface WateringPatternData {
   analysisDate: Date;
   /** When set, the analysis window is clipped to start from this date (prevents mixing pre/post-seasonal-transition data) */
   lastSeasonalTransitionDate?: Date;
+  /**
+   * When `suggestedDays` took effect (`user_plants.schedule_changed_at`). Evidence from before
+   * this was gathered under a different schedule, so it is ignored: judging a new schedule by
+   * the old one's waterings is what made accepted tips produce further tips.
+   */
+  scheduleChangedAt?: Date;
+  /** The schedule before the last change (`user_plants.previous_watering_days`) */
+  previousScheduleDays?: number | null;
+  /**
+   * When the seasonal review last looked at this plant (`user_plants.last_schedule_review`).
+   * Schedule suggestions are held for a while after it so they don't contradict the review.
+   */
+  lastScheduleReviewAt?: Date;
 }
 
 export interface WateringRecordForAnalysis {

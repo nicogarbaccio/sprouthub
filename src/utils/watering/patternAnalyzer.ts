@@ -26,6 +26,28 @@ const DEFAULT_OPTIONS: Required<PatternAnalysisOptions> = {
   earlyLateThresholdDays: 1.5, // More sensitive to detect early/late patterns
 };
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * After a schedule change, a suggestion pointing the other way is held for this long. The
+ * evidence window already restarts at the change, so this only matters for short schedules,
+ * where a handful of waterings fit inside a month: one odd week shouldn't undo a change the
+ * user just made. A stressed plant after a lengthened schedule still gets a shorter one.
+ */
+export const REVERSAL_HOLD_DAYS = 30;
+
+/** Schedule suggestions are held this long after a seasonal review, so they don't contradict it. */
+export const REVIEW_HOLD_DAYS = 14;
+
+/** Upper bound for a suggested schedule from pattern analysis. */
+const MAX_PATTERN_SUGGESTION_DAYS = 30;
+
+/** Where the evidence window starts, and what (if anything) moved it later than the default. */
+interface EvidenceWindow {
+  start: Date;
+  clippedBy: 'schedule_change' | 'season' | null;
+}
+
 /** Internal structure returned by analyzePostponementSignal */
 interface PostponementSignal {
   count: number;
@@ -51,61 +73,48 @@ export class WateringPatternAnalyzer {
    * Main analysis method - analyzes watering patterns for a plant
    */
   public analyzePattern(data: WateringPatternData): WateringPatternAnalysis {
-    // Filter actual watering records (excludes postponements).
-    // If lastSeasonalTransitionDate is set, the window is clipped to post-transition data
-    // so we don't mix plant behaviour from different seasons.
-    const relevantRecords = this.filterRelevantRecords(
-      data.records,
-      data.analysisDate,
-      data.lastSeasonalTransitionDate
-    );
-    const windowWasClipped = !!data.lastSeasonalTransitionDate && (
-      data.lastSeasonalTransitionDate > new Date(data.analysisDate.getTime() - this.options.analysisWindowDays * 24 * 60 * 60 * 1000)
-    );
+    // Only evidence gathered under the current schedule, in the current season, counts.
+    const window = this.evidenceWindow(data);
 
-    // Analyze postponement signal from the full record set (before filtering).
+    // Actual waterings in the window (excludes postponements)
+    const relevantRecords = this.filterRelevantRecords(data.records, data.analysisDate, window.start);
+
     // Postponements represent intentional "I checked the soil and it was still moist"
     // decisions — they are the most reliable signal that a schedule is too aggressive.
     const postponementSignal = this.analyzePostponementSignal(
       data.records,
-      relevantRecords,
       data.analysisDate,
+      window.start,
       data.suggestedDays
     );
 
-    // Check if we have enough data
-    if (relevantRecords.length < this.options.minRecords) {
-      return this.createInsufficientDataAnalysis(
-        data.plantId,
-        data.suggestedDays,
-        postponementSignal,
-        windowWasClipped
-      );
-    }
-
-    // Calculate intervals between waterings
     const intervals = this.calculateWateringIntervals(relevantRecords);
 
-    // Additional check: we need at least minRecords-1 intervals for meaningful analysis
-    if (intervals.length < this.options.minRecords - 1) {
-      return this.createInsufficientDataAnalysis(
-        data.plantId,
-        data.suggestedDays,
-        postponementSignal,
-        windowWasClipped
+    // Not enough waterings to read a pattern; postponements alone can still justify a change
+    if (relevantRecords.length < this.options.minRecords || intervals.length < this.options.minRecords - 1) {
+      const fallback = this.applyHolds(
+        this.postponementOnlyAdjustment(data.suggestedDays, relevantRecords, postponementSignal),
+        data,
+        relevantRecords
       );
+      return this.createInsufficientDataAnalysis(data, window, postponementSignal, relevantRecords, fallback);
     }
 
     // Perform pattern analysis
     const analysisResult = this.performPatternAnalysis(intervals, data.suggestedDays);
 
-    // Generate suggestions (uses unified evidence gate)
-    const suggestion = this.generateScheduleAdjustment(
-      data.suggestedDays,
-      analysisResult,
-      intervals,
-      relevantRecords,
-      postponementSignal
+    // One schedule suggestion per plant: from the watering intervals when they're conclusive,
+    // otherwise from postponements. Then held back if it would contradict a recent change.
+    const suggestion = this.applyHolds(
+      this.generateScheduleAdjustment(
+        data.suggestedDays,
+        analysisResult,
+        intervals,
+        relevantRecords,
+        postponementSignal
+      ) ?? this.postponementOnlyAdjustment(data.suggestedDays, relevantRecords, postponementSignal),
+      data,
+      relevantRecords
     );
 
     // Generate reasoning (enriched with postponement context where relevant)
@@ -139,44 +148,126 @@ export class WateringPatternAnalyzer {
       pattern: analysisResult.pattern,
       confidence: analysisResult.confidence,
       suggestedAdjustment: suggestion?.suggestedSchedule,
+      adjustmentReasoning: suggestion?.reasoning,
       reasoning,
       healthObservationContext,
       postponementContext,
-      analysisWindowNote: windowWasClipped
-        ? "Using only post-season-change data to give you accurate seasonal analysis"
-        : undefined,
+      ...this.windowAnnotations(data, window),
     };
   }
 
   /**
-   * A longer schedule to offer alongside a significant postponement pattern: the current schedule
-   * plus the average delay, so the advice to "adjust your schedule" comes with a change to apply.
+   * Start of the evidence window: the default lookback, moved later by a seasonal transition or
+   * a schedule change inside it, whichever is most recent.
    *
-   * Only called when the pattern is significant (3+ postponements averaging 2+ days past due),
-   * and withheld if any watering was logged with the plant looking stressed, matching the veto on
-   * every other "water less often" suggestion.
+   * The schedule-change clip is what keeps an accepted tip from producing another one. Without
+   * it, the waterings and postponements that justified moving 7 → 10 days were re-measured
+   * against the new 10-day schedule and justified 14, then 14 justified more, and so on.
    */
-  private postponementScheduleSuggestion(
-    analysis: WateringPatternAnalysis
-  ): ScheduleAdjustmentSuggestion | undefined {
-    const context = analysis.postponementContext;
-    if (!context || context.averageDelayDays <= 0) return undefined;
-    if ((analysis.healthObservationContext?.stressedCount ?? 0) > 0) return undefined;
+  private evidenceWindow(data: WateringPatternData): EvidenceWindow {
+    let window: EvidenceWindow = {
+      start: new Date(data.analysisDate.getTime() - this.options.analysisWindowDays * DAY_MS),
+      clippedBy: null,
+    };
+    if (data.lastSeasonalTransitionDate && data.lastSeasonalTransitionDate > window.start) {
+      window = { start: data.lastSeasonalTransitionDate, clippedBy: 'season' };
+    }
+    if (data.scheduleChangedAt && data.scheduleChangedAt > window.start) {
+      window = { start: data.scheduleChangedAt, clippedBy: 'schedule_change' };
+    }
+    return window;
+  }
 
-    const currentSchedule = analysis.currentSchedule;
-    const suggestedSchedule = Math.min(30, Math.max(2, Math.round(currentSchedule + context.averageDelayDays)));
-    if (suggestedSchedule <= currentSchedule) return undefined;
+  /** UI notes explaining a clipped window */
+  private windowAnnotations(
+    data: WateringPatternData,
+    window: EvidenceWindow
+  ): Pick<WateringPatternAnalysis, 'analysisWindowNote' | 'scheduleChangedAt'> {
+    if (window.clippedBy === 'schedule_change') {
+      const changedOn = window.start.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      return {
+        analysisWindowNote: `Only counting waterings since the schedule changed to every ${data.suggestedDays} days on ${changedOn}`,
+        scheduleChangedAt: window.start.toISOString(),
+      };
+    }
+    if (window.clippedBy === 'season') {
+      return { analysisWindowNote: 'Using only post-season-change data to give you accurate seasonal analysis' };
+    }
+    return {};
+  }
+
+  /**
+   * A longer schedule from postponements alone, for when the watering intervals don't settle the
+   * question: the current schedule plus the average number of days past due the user held off.
+   *
+   * Needs the same evidence as every other "water less often" suggestion (3+ points of healthy
+   * observations and meaningful postponements, and no stressed observation). Because postponements
+   * are only counted since the last schedule change, accepting this resets the evidence: it can't
+   * fire again until the user holds off repeatedly on the new schedule too.
+   */
+  private postponementOnlyAdjustment(
+    currentSchedule: number,
+    records: WateringRecordForAnalysis[],
+    postponementSignal: PostponementSignal
+  ): ScheduleAdjustmentSuggestion | null {
+    if (!postponementSignal.isSignificant) return null;
+    if (this.evaluateUnifiedEvidence(records, postponementSignal).verdict !== 'allow') return null;
+
+    const suggestedSchedule = Math.min(
+      MAX_PATTERN_SUGGESTION_DAYS,
+      Math.max(2, Math.round(currentSchedule + postponementSignal.averageDelayDays))
+    );
+    if (suggestedSchedule <= currentSchedule) return null;
 
     return {
       currentSchedule,
       suggestedSchedule,
       adjustmentType: 'increase',
-      confidence: analysis.confidence,
+      // Three or more deliberate decisions to wait, each 2+ days past due
+      confidence: 'medium',
       reasoning: [
-        `You've held off ${context.count} times, about ${context.averageDelayDays.toFixed(1)} days past due on average`,
+        `You held off watering ${postponementSignal.count} times, about ${postponementSignal.averageDelayDays.toFixed(1)} days past due on average, ` +
+          `suggesting the current schedule is more frequent than your plant needs`,
+        `Extending to ${suggestedSchedule} days matches how long you've actually been waiting`,
       ],
-      potentialBenefits: this.getPotentialBenefits('increase', analysis.pattern),
+      potentialBenefits: this.getPotentialBenefits('increase', 'late'),
     };
+  }
+
+  /**
+   * Withholds a suggestion that would contradict a recent decision:
+   *   - any change within REVIEW_HOLD_DAYS of a seasonal review
+   *   - a reversal of the last schedule change within REVERSAL_HOLD_DAYS of it, unless it's a
+   *     shorter schedule for a plant logged as stressed since the change
+   */
+  private applyHolds(
+    suggestion: ScheduleAdjustmentSuggestion | null,
+    data: WateringPatternData,
+    recordsSinceChange: WateringRecordForAnalysis[]
+  ): ScheduleAdjustmentSuggestion | null {
+    if (!suggestion) return null;
+    const now = data.analysisDate.getTime();
+
+    if (data.lastScheduleReviewAt && now - data.lastScheduleReviewAt.getTime() < REVIEW_HOLD_DAYS * DAY_MS) {
+      return null;
+    }
+
+    const previous = data.previousScheduleDays;
+    if (
+      data.scheduleChangedAt &&
+      previous != null &&
+      previous !== data.suggestedDays &&
+      now - data.scheduleChangedAt.getTime() < REVERSAL_HOLD_DAYS * DAY_MS
+    ) {
+      const lastDirection = data.suggestedDays > previous ? 'increase' : 'decrease';
+      if (suggestion.adjustmentType !== lastDirection) {
+        const stressedSinceChange = recordsSinceChange.some(r => r.notes?.startsWith(LATE_STRESSED_PREFIX));
+        const isRelief = suggestion.adjustmentType === 'decrease' && stressedSinceChange;
+        if (!isRelief) return null;
+      }
+    }
+
+    return suggestion;
   }
 
   /**
@@ -194,14 +285,14 @@ export class WateringPatternAnalyzer {
         type: 'schedule_adjustment',
         severity,
         title: `Schedule ${adjustmentType === 'increase' ? 'Extension' : 'Shortening'} Suggested`,
-        description: `Based on your watering pattern, consider ${adjustmentType === 'increase' ? 'extending' : 'shortening'} the schedule to ${analysis.suggestedAdjustment} days.`,
+        description: `Based on how you've been watering, consider ${adjustmentType === 'increase' ? 'extending' : 'shortening'} the schedule to ${analysis.suggestedAdjustment} days.`,
         actionable: true,
         suggestion: {
           currentSchedule: analysis.currentSchedule,
           suggestedSchedule: analysis.suggestedAdjustment,
           adjustmentType,
           confidence: analysis.confidence,
-          reasoning: analysis.reasoning,
+          reasoning: analysis.adjustmentReasoning ?? analysis.reasoning,
           potentialBenefits: this.getPotentialBenefits(adjustmentType, analysis.pattern),
         },
       });
@@ -246,8 +337,9 @@ export class WateringPatternAnalyzer {
       }
     }
 
-    // Postponement pattern insight (only when no schedule_adjustment is already showing,
-    // to avoid stacking two "water less often" signals simultaneously)
+    // Postponement pattern insight: advice only. Postponements feed the single schedule
+    // suggestion above rather than offering a second, differently-computed number. Shown only
+    // when there's no schedule suggestion, so the two never stack.
     const hasScheduleAdjustment = insights.some(i => i.type === 'schedule_adjustment');
     const postponeCount = analysis.postponementContext?.count ?? 0;
     if (!hasScheduleAdjustment && postponeCount >= 2) {
@@ -261,8 +353,7 @@ export class WateringPatternAnalyzer {
           `You've postponed watering ${postponeCount} time${postponeCount !== 1 ? 's' : ''} recently` +
           (avgDelay > 0 ? ` (average ${avgDelay.toFixed(1)} days past due date)` : '') +
           '. If you\'re checking the soil each time and finding it still moist, consider adjusting your schedule.',
-        actionable: isSignificant,
-        suggestion: isSignificant ? this.postponementScheduleSuggestion(analysis) : undefined,
+        actionable: false,
       });
     }
 
@@ -313,27 +404,14 @@ export class WateringPatternAnalyzer {
   }
 
   /**
-   * Filter records to relevant time window and exclude postponements.
-   *
-   * If lastSeasonalTransitionDate is provided and falls within the default window,
-   * it is used as the window start instead. This prevents mixing plant behaviour
-   * from different seasons in the same analysis.
+   * Filter records to the evidence window and exclude postponements.
+   * `windowStart` defaults to the plain lookback; see `evidenceWindow` for the clipped one.
    */
   private filterRelevantRecords(
     records: WateringRecordForAnalysis[],
     analysisDate: Date,
-    lastSeasonalTransitionDate?: Date
+    windowStart: Date = new Date(analysisDate.getTime() - this.options.analysisWindowDays * DAY_MS)
   ): WateringRecordForAnalysis[] {
-    const defaultWindowStart = new Date(
-      analysisDate.getTime() - this.options.analysisWindowDays * 24 * 60 * 60 * 1000
-    );
-
-    // Clip to seasonal transition if it occurred within the default window
-    const windowStart =
-      lastSeasonalTransitionDate && lastSeasonalTransitionDate > defaultWindowStart
-        ? lastSeasonalTransitionDate
-        : defaultWindowStart;
-
     return records
       .filter(record => {
         // Exclude postponement records — they are analyzed separately
@@ -357,13 +435,13 @@ export class WateringPatternAnalyzer {
    */
   private analyzePostponementSignal(
     allRecords: WateringRecordForAnalysis[],
-    actualWateringRecords: WateringRecordForAnalysis[],
     analysisDate: Date,
+    windowStart: Date,
     suggestedDays: number
   ): PostponementSignal {
-    const windowStart = new Date(
-      analysisDate.getTime() - this.options.analysisWindowDays * 24 * 60 * 60 * 1000
-    );
+    // Only postponements made under the current schedule (windowStart is at or after the
+    // last schedule change) are measured against it. Earlier ones were past due relative to a
+    // schedule that no longer applies.
     // Add a 2-day buffer to the upper bound to capture still-pending postponements
     // whose watered_at is set to "tomorrow 9 AM"
     const windowEnd = new Date(analysisDate.getTime() + 2 * 24 * 60 * 60 * 1000);
@@ -378,8 +456,9 @@ export class WateringPatternAnalyzer {
       return { count: 0, averageDelayDays: 0, delaysAboveThreshold: 0, isSignificant: false };
     }
 
-    // Sort actual waterings oldest-first for look-up efficiency
-    const sortedWaterings = [...actualWateringRecords].sort(
+    // Every actual watering, not just those in the window: the first postponement after a
+    // schedule change is past due relative to the watering before the change.
+    const sortedWaterings = allRecords.filter(r => !isPostponementRecord(r)).sort(
       (a, b) => new Date(a.watered_at).getTime() - new Date(b.watered_at).getTime()
     );
 
@@ -637,7 +716,8 @@ export class WateringPatternAnalyzer {
 
     // Calculate suggested schedule with bounds
     let suggestedSchedule = Math.round(averageInterval);
-    suggestedSchedule = Math.max(2, Math.min(30, suggestedSchedule)); // Reasonable bounds
+    suggestedSchedule = Math.max(2, Math.min(MAX_PATTERN_SUGGESTION_DAYS, suggestedSchedule)); // Reasonable bounds
+    if (suggestedSchedule === currentSchedule) return null;
 
     const adjustmentType = suggestedSchedule > currentSchedule ? 'increase' : 'decrease';
 
@@ -888,33 +968,43 @@ export class WateringPatternAnalyzer {
    * even before there are enough watering records for timing analysis.
    */
   private createInsufficientDataAnalysis(
-    plantId: string,
-    suggestedDays: number,
-    postponementSignal?: PostponementSignal,
-    windowWasClipped?: boolean
+    data: WateringPatternData,
+    window: EvidenceWindow,
+    postponementSignal: PostponementSignal,
+    records: WateringRecordForAnalysis[],
+    suggestion: ScheduleAdjustmentSuggestion | null
   ): WateringPatternAnalysis {
     const reasoning = [
-      `Need at least ${this.options.minRecords} watering records for pattern analysis`,
+      window.clippedBy === 'schedule_change'
+        ? `Need at least ${this.options.minRecords} watering records on the new schedule for pattern analysis`
+        : `Need at least ${this.options.minRecords} watering records for pattern analysis`,
       'Keep tracking your watering to unlock personalized insights',
     ];
 
+    const observed = records.filter(
+      r => r.notes?.startsWith(LATE_HEALTHY_PREFIX) || r.notes?.startsWith(LATE_STRESSED_PREFIX)
+    );
+
     return {
-      plantId,
-      currentSchedule: suggestedDays,
+      plantId: data.plantId,
+      currentSchedule: data.suggestedDays,
       actualAverageInterval: 0,
       pattern: 'irregular',
       confidence: 'low',
+      suggestedAdjustment: suggestion?.suggestedSchedule,
+      adjustmentReasoning: suggestion?.reasoning,
       reasoning,
-      postponementContext: postponementSignal
-        ? {
-          count: postponementSignal.count,
-          averageDelayDays: Math.round(postponementSignal.averageDelayDays * 10) / 10,
-          isSignificant: postponementSignal.isSignificant,
-        }
-        : undefined,
-      analysisWindowNote: windowWasClipped
-        ? "Using only post-season-change data to give you accurate seasonal analysis"
-        : undefined,
+      healthObservationContext: {
+        healthyCount: observed.filter(r => r.notes?.startsWith(LATE_HEALTHY_PREFIX)).length,
+        stressedCount: observed.filter(r => r.notes?.startsWith(LATE_STRESSED_PREFIX)).length,
+        totalObservations: observed.length,
+      },
+      postponementContext: {
+        count: postponementSignal.count,
+        averageDelayDays: Math.round(postponementSignal.averageDelayDays * 10) / 10,
+        isSignificant: postponementSignal.isSignificant,
+      },
+      ...this.windowAnnotations(data, window),
     };
   }
 

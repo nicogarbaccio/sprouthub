@@ -33,22 +33,23 @@ function changesOffered(records: WateringRecordForAnalysis[]) {
 }
 
 describe('frequent postponements suggestion', () => {
-  it('offers the schedule plus the average delay when postponements are significant', () => {
+  it('offers the schedule plus the average delay as the single schedule suggestion', () => {
     // 7-day plant, held off three times about 2-3 days past due each time
-    const insight = postponementInsight([
+    const records = [
       watering('w1', '2026-09-01T12:00:00Z'),
       postponement('p1', '2026-09-10T13:00:00Z'),
       postponement('p2', '2026-09-11T13:00:00Z'),
       watering('w2', '2026-09-20T12:00:00Z'),
       postponement('p3', '2026-09-29T13:00:00Z'),
-    ]);
+    ];
 
-    expect(insight?.actionable).toBe(true);
-    expect(insight?.suggestion).toMatchObject({
-      currentSchedule: 7,
-      suggestedSchedule: 9,
-      adjustmentType: 'increase',
-    });
+    // One change on offer, from the schedule tip; the postponement tip doesn't add its own
+    expect(changesOffered(records)).toEqual([9]);
+    const analysis = analyzer.analyzePattern({ plantId: 'p1', records, suggestedDays: 7, analysisDate });
+    const schedule = analyzer.generateInsights(analysis).find((i) => i.type === 'schedule_adjustment');
+    expect(schedule?.actionable).toBe(true);
+    expect(schedule?.suggestion).toMatchObject({ currentSchedule: 7, suggestedSchedule: 9, adjustmentType: 'increase' });
+    expect(postponementInsight(records)).toBeUndefined();
   });
 
   it('stays advice-only below the significance bar', () => {
@@ -75,8 +76,7 @@ describe('frequent postponements suggestion', () => {
       postponement('p3', '2026-09-29T13:00:00Z'),
     ];
 
-    // Control: without the stressed note, a longer schedule is offered (here by the regular
-    // schedule tip, which takes precedence over the postponement one)
+    // Control: without the stressed note, a longer schedule is offered
     expect(changesOffered(history())).toEqual([9]);
 
     // With it, neither tip offers one; the postponement tip remains as advice
