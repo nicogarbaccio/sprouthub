@@ -63,6 +63,14 @@ describe('computeCareStreak', () => {
     expect(result.streakDays).toBe(7);
   });
 
+  it("does not let a postponement outlive an early watering and excuse the next cycle", () => {
+    // Day 30 watered. Day 23 pushed a week (to day 16), but watered day 22 anyway. Then left
+    // until day 12: 10 days, late. The day-16 postponement was made before the day-22 watering.
+    const pushedWeek: StreakRecord = { ...postpone(daysAgo(16)), created_at: daysAgo(23) };
+    const result = streak([water(30), pushedWeek, water(22), water(12), water(5)]);
+    expect(result.streakDays).toBe(12);
+  });
+
   it('ignores plants with no watering history', () => {
     const result = streak(
       [water(14), water(7), water(0)],

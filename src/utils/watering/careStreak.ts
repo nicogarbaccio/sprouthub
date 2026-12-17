@@ -24,6 +24,8 @@ export interface StreakRecord {
   watered_at: string;
   /** 'postponement' rows carry the postponed-until date in `watered_at` */
   record_type?: string | null;
+  /** When the record was made; decides which watering cycle a postponement belongs to */
+  created_at?: string | null;
 }
 
 export interface CareStreakStats {
@@ -55,20 +57,27 @@ function complianceThreshold(scheduleDays: number): number {
   return 0.75;
 }
 
+/** A postponement: when it was made, and the day it moved the due date to */
+interface StreakPostponement {
+  madeAt: number;
+  target: number;
+}
+
 /**
  * Deadline for the watering that follows `lastWatered`: the scheduled date, or the latest
- * postponed date set after `lastWatered` (and no later than `before`, so a postponement for the
- * *next* cycle can't excuse this one), plus grace.
+ * postponed date among postponements made after `lastWatered` and before `before` (so one made
+ * in the *next* cycle can't excuse this one, and one made in this cycle that outlived an early
+ * watering can't excuse the next), plus grace.
  */
 function deadlineAfter(
   lastWatered: number,
   scheduleDays: number,
-  postponements: number[],
+  postponements: StreakPostponement[],
   before: number
 ): number {
   let due = lastWatered + scheduleDays * DAY_MS;
-  for (const target of postponements) {
-    if (target > lastWatered && target <= before && target > due) due = target;
+  for (const { madeAt, target } of postponements) {
+    if (madeAt > lastWatered && madeAt <= before && target > due) due = target;
   }
   return due + gracePeriodDays(scheduleDays) * DAY_MS;
 }
@@ -101,7 +110,10 @@ export function computeCareStreak(
       .sort((a, b) => a - b);
     const postponements = mine
       .filter((r) => r.record_type === "postponement")
-      .map((r) => new Date(r.watered_at).getTime());
+      .map((r) => {
+        const target = new Date(r.watered_at).getTime();
+        return { target, madeAt: r.created_at ? new Date(r.created_at).getTime() : target };
+      });
 
     // No history means no schedule to judge against; brand-new plants don't count against you
     if (waterings.length === 0) continue;

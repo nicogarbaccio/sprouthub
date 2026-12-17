@@ -826,6 +826,7 @@ export type Database = {
           notes: string | null
           performed_by: string | null
           plant_id: string
+          postpone_reason: string | null
           record_type: string
           watered_at: string
         }
@@ -835,6 +836,7 @@ export type Database = {
           notes?: string | null
           performed_by?: string | null
           plant_id: string
+          postpone_reason?: string | null
           record_type?: string
           watered_at?: string
         }
@@ -844,6 +846,7 @@ export type Database = {
           notes?: string | null
           performed_by?: string | null
           plant_id?: string
+          postpone_reason?: string | null
           record_type?: string
           watered_at?: string
         }
@@ -945,9 +948,11 @@ export type Database = {
       recent_watering_records: {
         Args: { p_per_plant?: number; p_plant_ids: string[] }
         Returns: {
+          created_at: string
           id: string
           notes: string
           plant_id: string
+          postpone_reason: string
           record_type: string
           watered_at: string
         }[]

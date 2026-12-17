@@ -61,28 +61,19 @@ describe('resolvePostponementDate', () => {
 });
 
 describe('buildPostponementNotes', () => {
-    it('includes the supplied reason', () => {
-        const notes = buildPostponementNotes('Rain expected');
-
-        expect(notes).toContain('Rain expected');
-        expect(notes).toContain(POSTPONEMENT_PREFIX);
+    it('describes the reason', () => {
+        expect(buildPostponementNotes('rain')).toBe(`${POSTPONEMENT_PREFIX} Rain expected`);
+        expect(buildPostponementNotes('away')).toBe(`${POSTPONEMENT_PREFIX} Away from home`);
     });
 
-    it('falls back to a default reason', () => {
-        const notes = buildPostponementNotes();
-
-        expect(notes).toContain(POSTPONEMENT_PREFIX);
-        expect(notes).toContain("didn't need water yet");
-    });
-
-    it('treats an empty reason as absent', () => {
-        expect(buildPostponementNotes('')).toBe(buildPostponementNotes());
+    it('defaults to the soil still being moist', () => {
+        expect(buildPostponementNotes()).toBe(`${POSTPONEMENT_PREFIX} Soil was still moist`);
     });
 
     it('always starts with the prefix so legacy readers still classify it', () => {
         // The prefix is retained alongside record_type for human readability and for any client
         // that predates the column.
-        expect(buildPostponementNotes('Rain expected').startsWith(POSTPONEMENT_PREFIX)).toBe(true);
+        expect(buildPostponementNotes('forgot').startsWith(POSTPONEMENT_PREFIX)).toBe(true);
     });
 });
 

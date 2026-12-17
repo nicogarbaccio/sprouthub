@@ -20,9 +20,14 @@ export interface WateringPatternAnalysis {
   };
   /** Postponement behaviour within the analysis window */
   postponementContext?: {
-    count: number;             // postponements in analysis window
-    averageDelayDays: number;  // avg days past scheduled due date at time of postponement
-    isSignificant: boolean;    // count >= 3 AND averageDelayDays >= 2
+    /** "Soil still moist" postponements under the current schedule */
+    count: number;
+    /** Average, per watering cycle, of how many days past due the plant was still fine */
+    averageDelayDays: number;
+    /** count >= 2 AND averageDelayDays >= 2: enough to suggest a longer schedule */
+    isSignificant: boolean;
+    /** Postponements for other reasons (away, forgot, unwell, rain), which aren't evidence */
+    setAsideCount: number;
   };
   /** Set when the analysis window was clipped to a seasonal boundary or a schedule change */
   analysisWindowNote?: string;
@@ -64,6 +69,10 @@ export interface WateringRecordForAnalysis {
    * watering from a postponement; the legacy notes marker is only a fallback.
    */
   record_type?: string | null;
+  /** Why a postponement was made (`watering_records.postpone_reason`); null on older rows */
+  postpone_reason?: string | null;
+  /** When the record was made. For a postponement, `watered_at` is the day it lands on. */
+  created_at?: string | null;
 }
 
 export interface PatternAnalysisResult {

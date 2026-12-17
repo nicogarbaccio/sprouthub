@@ -18,6 +18,7 @@ import {
   LATE_STRESSED_PREFIX,
   isPostponementRecord,
 } from '@/utils/watering/notesPrefixes';
+import { getPostponeReason, isScheduleEvidence } from '@/utils/watering/postponeReasons';
 
 const DEFAULT_OPTIONS: Required<PatternAnalysisOptions> = {
   minRecords: 3,
@@ -42,6 +43,14 @@ export const REVIEW_HOLD_DAYS = 14;
 /** Upper bound for a suggested schedule from pattern analysis. */
 const MAX_PATTERN_SUGGESTION_DAYS = 30;
 
+/**
+ * A longer schedule suggested from postponements grows by at most this fraction of the current
+ * one. A single "check again in a week" on a 7-day plant would otherwise double it in one go.
+ * Accepting a suggestion restarts the evidence, so a plant that keeps lasting longer still
+ * gets there in a few steps, each one checked against how it actually did.
+ */
+const MAX_POSTPONEMENT_STEP = 0.5;
+
 /** Where the evidence window starts, and what (if anything) moved it later than the default. */
 interface EvidenceWindow {
   start: Date;
@@ -50,10 +59,28 @@ interface EvidenceWindow {
 
 /** Internal structure returned by analyzePostponementSignal */
 interface PostponementSignal {
+  /** "Soil still moist" postponements made under the current schedule */
   count: number;
+  /** Mean over watering cycles of how many days past due the plant was still fine */
   averageDelayDays: number;
-  delaysAboveThreshold: number; // count of postponements where delay >= 2 days past due
-  isSignificant: boolean;       // count >= 3 AND averageDelayDays >= 2
+  /** "Soil still moist" postponements in cycles held off 2+ days past due */
+  delaysAboveThreshold: number;
+  /** count >= 2 AND averageDelayDays >= 2 */
+  isSignificant: boolean;
+  /** Postponements for other reasons in the window, which say nothing about the schedule */
+  setAsideCount: number;
+}
+
+/** A postponement placed in the watering cycle it was made in */
+interface CycledPostponement {
+  record: WateringRecordForAnalysis;
+  /** The watering that started the cycle */
+  cycleStart: WateringRecordForAnalysis;
+  /** The watering that ended it, if the plant has been watered since */
+  cycleEnd: WateringRecordForAnalysis | null;
+  /** When the postponement was made */
+  madeAt: Date;
+  isEvidence: boolean;
 }
 
 /** Internal structure returned by evaluateUnifiedEvidence */
@@ -79,8 +106,8 @@ export class WateringPatternAnalyzer {
     // Actual waterings in the window (excludes postponements)
     const relevantRecords = this.filterRelevantRecords(data.records, data.analysisDate, window.start);
 
-    // Postponements represent intentional "I checked the soil and it was still moist"
-    // decisions — they are the most reliable signal that a schedule is too aggressive.
+    // "Soil still moist" postponements are the most reliable signal that a schedule is too
+    // aggressive. Postponements for other reasons are set aside.
     const postponementSignal = this.analyzePostponementSignal(
       data.records,
       data.analysisDate,
@@ -88,7 +115,7 @@ export class WateringPatternAnalyzer {
       data.suggestedDays
     );
 
-    const intervals = this.calculateWateringIntervals(relevantRecords);
+    const intervals = this.calculateWateringIntervals(relevantRecords, this.disruptedCycleStarts(data.records));
 
     // Not enough waterings to read a pattern; postponements alone can still justify a change
     if (relevantRecords.length < this.options.minRecords || intervals.length < this.options.minRecords - 1) {
@@ -135,11 +162,7 @@ export class WateringPatternAnalyzer {
       totalObservations: observedRecords.length,
     };
 
-    const postponementContext = {
-      count: postponementSignal.count,
-      averageDelayDays: Math.round(postponementSignal.averageDelayDays * 10) / 10,
-      isSignificant: postponementSignal.isSignificant,
-    };
+    const postponementContext = this.postponementContext(postponementSignal);
 
     return {
       plantId: data.plantId,
@@ -198,12 +221,14 @@ export class WateringPatternAnalyzer {
 
   /**
    * A longer schedule from postponements alone, for when the watering intervals don't settle the
-   * question: the current schedule plus the average number of days past due the user held off.
+   * question: the current schedule plus how many days past due the plant was still fine, grown
+   * by at most MAX_POSTPONEMENT_STEP at a time.
    *
-   * Needs the same evidence as every other "water less often" suggestion (3+ points of healthy
-   * observations and meaningful postponements, and no stressed observation). Because postponements
-   * are only counted since the last schedule change, accepting this resets the evidence: it can't
-   * fire again until the user holds off repeatedly on the new schedule too.
+   * "Soil still moist" is the user saying they checked, so two of them adding up to 2+ days past
+   * due are enough on their own (see analyzePostponementSignal). A stressed observation still
+   * vetoes it. Because postponements are only counted since the last schedule change, accepting
+   * this resets the evidence: it can't fire again until the soil is still moist on the new
+   * schedule too.
    */
   private postponementOnlyAdjustment(
     currentSchedule: number,
@@ -211,24 +236,27 @@ export class WateringPatternAnalyzer {
     postponementSignal: PostponementSignal
   ): ScheduleAdjustmentSuggestion | null {
     if (!postponementSignal.isSignificant) return null;
-    if (this.evaluateUnifiedEvidence(records, postponementSignal).verdict !== 'allow') return null;
+    if (records.some(r => r.notes?.startsWith(LATE_STRESSED_PREFIX))) return null;
 
+    const maxStep = Math.max(1, Math.round(currentSchedule * MAX_POSTPONEMENT_STEP));
     const suggestedSchedule = Math.min(
       MAX_PATTERN_SUGGESTION_DAYS,
+      currentSchedule + maxStep,
       Math.max(2, Math.round(currentSchedule + postponementSignal.averageDelayDays))
     );
     if (suggestedSchedule <= currentSchedule) return null;
 
+    const { count, averageDelayDays } = postponementSignal;
     return {
       currentSchedule,
       suggestedSchedule,
       adjustmentType: 'increase',
-      // Three or more deliberate decisions to wait, each 2+ days past due
+      // Repeated checks that found the soil still moist, well past due
       confidence: 'medium',
       reasoning: [
-        `You held off watering ${postponementSignal.count} times, about ${postponementSignal.averageDelayDays.toFixed(1)} days past due on average, ` +
+        `The soil was still moist ${count} times when watering was due, and the plant was fine about ${averageDelayDays.toFixed(1)} days past due on average, ` +
           `suggesting the current schedule is more frequent than your plant needs`,
-        `Extending to ${suggestedSchedule} days matches how long you've actually been waiting`,
+        `Extending to ${suggestedSchedule} days matches how long it's actually been lasting`,
       ],
       potentialBenefits: this.getPotentialBenefits('increase', 'late'),
     };
@@ -350,9 +378,9 @@ export class WateringPatternAnalyzer {
         severity: isSignificant ? 'medium' : 'low',
         title: 'Frequent Postponements Detected',
         description:
-          `You've postponed watering ${postponeCount} time${postponeCount !== 1 ? 's' : ''} recently` +
-          (avgDelay > 0 ? ` (average ${avgDelay.toFixed(1)} days past due date)` : '') +
-          '. If you\'re checking the soil each time and finding it still moist, consider adjusting your schedule.',
+          `The soil was still moist ${postponeCount} time${postponeCount !== 1 ? 's' : ''} recently when watering was due` +
+          (avgDelay > 0 ? ` (fine about ${avgDelay.toFixed(1)} days past due on average)` : '') +
+          '. If that keeps happening, a longer schedule may suit this plant.',
         actionable: false,
       });
     }
@@ -365,7 +393,7 @@ export class WateringPatternAnalyzer {
    */
   public getAnalysisStats(records: WateringRecordForAnalysis[], analysisDate: Date): PatternAnalysisStats {
     const relevantRecords = this.filterRelevantRecords(records, analysisDate);
-    const intervals = this.calculateWateringIntervals(relevantRecords);
+    const intervals = this.calculateWateringIntervals(relevantRecords, this.disruptedCycleStarts(records));
 
     if (intervals.length === 0) {
       return {
@@ -426,12 +454,69 @@ export class WateringPatternAnalyzer {
   }
 
   /**
-   * Analyze postponement behaviour within the analysis window.
+   * Places each postponement in the watering cycle it was made in: after the last watering
+   * before it was made, and before the next one.
    *
-   * Each postponement represents an intentional "I checked the soil and it
-   * was still moist" decision. Multiple consecutive postponements with meaningful
-   * delays past the scheduled due date are the strongest available signal that
-   * a watering schedule is more aggressive than the plant needs.
+   * "Made" is `created_at`. `watered_at` is the day the postponement lands on, which can be a
+   * week out, after the user has already watered. Records without `created_at` (tests, rows
+   * from before it was selected) fall back to it.
+   */
+  private cyclePostponements(allRecords: WateringRecordForAnalysis[]): CycledPostponement[] {
+    const waterings = allRecords
+      .filter(r => !isPostponementRecord(r))
+      .sort((a, b) => new Date(a.watered_at).getTime() - new Date(b.watered_at).getTime());
+
+    const cycled: CycledPostponement[] = [];
+    for (const record of allRecords) {
+      if (!isPostponementRecord(record)) continue;
+      const madeAt = new Date(record.created_at ?? record.watered_at);
+
+      let startIndex = -1;
+      while (startIndex + 1 < waterings.length && new Date(waterings[startIndex + 1].watered_at) < madeAt) {
+        startIndex++;
+      }
+      // No watering before it: no cycle and no due date to measure against
+      if (startIndex === -1) continue;
+
+      cycled.push({
+        record,
+        cycleStart: waterings[startIndex],
+        cycleEnd: waterings[startIndex + 1] ?? null,
+        madeAt,
+        isEvidence: isScheduleEvidence(getPostponeReason(record)),
+      });
+    }
+    return cycled;
+  }
+
+  /**
+   * Waterings that started a cycle with a postponement for a reason other than the soil being
+   * moist. The gap to the next watering was set by the user being away, forgetting, the plant
+   * being unwell or rain, not by how fast the plant dried out, so it is left out of the
+   * interval analysis.
+   */
+  private disruptedCycleStarts(allRecords: WateringRecordForAnalysis[]): Set<string> {
+    return new Set(
+      this.cyclePostponements(allRecords)
+        .filter(p => !p.isEvidence)
+        .map(p => p.cycleStart.id)
+    );
+  }
+
+  /**
+   * How strongly "soil still moist" postponements say the schedule is too frequent.
+   *
+   * Measured per watering cycle rather than per postponement: how many days past due the plant
+   * was still fine, which is the last time in the cycle the user checked and found the soil
+   * moist (when they made the postponement, not the day it lands on: "check again in a week"
+   * is a guess, and only the next check confirms it). Three one-day pushes and two three-day
+   * pushes reaching the same day say the same thing, and land on the same number.
+   *
+   * Postponements for other reasons (away, forgot, unwell, rain) are counted separately and
+   * never strengthen the signal.
+   *
+   * Significant once the soil was found moist at least twice, with the plant fine 2+ days past
+   * due on average: two checks are what separates a slow plant from a single guess.
    */
   private analyzePostponementSignal(
     allRecords: WateringRecordForAnalysis[],
@@ -440,76 +525,74 @@ export class WateringPatternAnalyzer {
     suggestedDays: number
   ): PostponementSignal {
     // Only postponements made under the current schedule (windowStart is at or after the
-    // last schedule change) are measured against it. Earlier ones were past due relative to a
-    // schedule that no longer applies.
-    // Add a 2-day buffer to the upper bound to capture still-pending postponements
-    // whose watered_at is set to "tomorrow 9 AM"
-    const windowEnd = new Date(analysisDate.getTime() + 2 * 24 * 60 * 60 * 1000);
-
-    const postponementRecords = allRecords.filter(r => {
-      if (!isPostponementRecord(r)) return false;
-      const date = new Date(r.watered_at);
-      return date >= windowStart && date <= windowEnd;
-    });
-
-    if (postponementRecords.length === 0) {
-      return { count: 0, averageDelayDays: 0, delaysAboveThreshold: 0, isSignificant: false };
-    }
-
-    // Every actual watering, not just those in the window: the first postponement after a
-    // schedule change is past due relative to the watering before the change.
-    const sortedWaterings = allRecords.filter(r => !isPostponementRecord(r)).sort(
-      (a, b) => new Date(a.watered_at).getTime() - new Date(b.watered_at).getTime()
+    // last schedule change) are measured against it. Pending ones can land well after
+    // analysisDate, so there's no upper bound on the day they land on.
+    const inWindow = this.cyclePostponements(allRecords).filter(
+      p => p.madeAt >= windowStart && p.madeAt <= analysisDate
     );
 
-    const delays: number[] = [];
-    for (const postponement of postponementRecords) {
-      const postponeDate = new Date(postponement.watered_at);
-
-      // Find the most recent actual watering before this postponement
-      const previousWatering = sortedWaterings
-        .filter(w => new Date(w.watered_at) < postponeDate)
-        .pop();
-
-      if (!previousWatering) continue; // Can't compute a delay without a preceding watering
-
-      const dueDate = new Date(
-        new Date(previousWatering.watered_at).getTime() + suggestedDays * 24 * 60 * 60 * 1000
-      );
-      const delayDays = (postponeDate.getTime() - dueDate.getTime()) / (1000 * 60 * 60 * 24);
-
-      // Only count positive delays — a negative delay would mean the postponement
-      // happened before the plant was even due, which doesn't make botanical sense
-      if (delayDays >= 0) {
-        delays.push(delayDays);
-      }
+    const setAsideCount = inWindow.filter(p => !p.isEvidence).length;
+    const evidence = inWindow.filter(p => p.isEvidence);
+    if (evidence.length === 0) {
+      return { count: 0, averageDelayDays: 0, delaysAboveThreshold: 0, isSignificant: false, setAsideCount };
     }
 
-    const averageDelayDays =
-      delays.length > 0
-        ? delays.reduce((sum, d) => sum + d, 0) / delays.length
-        : 0;
+    const byCycle = new Map<string, CycledPostponement[]>();
+    for (const p of evidence) {
+      const list = byCycle.get(p.cycleStart.id) ?? [];
+      list.push(p);
+      byCycle.set(p.cycleStart.id, list);
+    }
 
-    const delaysAboveThreshold = delays.filter(d => d >= 2).length;
-    const isSignificant = postponementRecords.length >= 3 && averageDelayDays >= 2;
+    const heldOff: number[] = [];
+    let delaysAboveThreshold = 0;
+    for (const cycle of byCycle.values()) {
+      const { cycleStart, cycleEnd } = cycle[0];
+      const dueAt = new Date(cycleStart.watered_at).getTime() + suggestedDays * DAY_MS;
+      const lastCheck = Math.max(...cycle.map(p => p.madeAt.getTime()));
+      // A watering logged as earlier than the check (backdated) caps it
+      const fineUntil = cycleEnd ? Math.min(lastCheck, new Date(cycleEnd.watered_at).getTime()) : lastCheck;
+      const days = Math.max(0, (fineUntil - dueAt) / DAY_MS);
+
+      heldOff.push(days);
+      if (days >= 2) delaysAboveThreshold += cycle.length;
+    }
+
+    const averageDelayDays = heldOff.reduce((sum, d) => sum + d, 0) / heldOff.length;
 
     return {
-      count: postponementRecords.length,
+      count: evidence.length,
       averageDelayDays,
       delaysAboveThreshold,
-      isSignificant,
+      isSignificant: evidence.length >= 2 && averageDelayDays >= 2,
+      setAsideCount,
+    };
+  }
+
+  private postponementContext(signal: PostponementSignal): WateringPatternAnalysis['postponementContext'] {
+    return {
+      count: signal.count,
+      averageDelayDays: Math.round(signal.averageDelayDays * 10) / 10,
+      isSignificant: signal.isSignificant,
+      setAsideCount: signal.setAsideCount,
     };
   }
 
   /**
    * Calculate intervals between consecutive watering records
    */
-  private calculateWateringIntervals(records: WateringRecordForAnalysis[]): number[] {
+  private calculateWateringIntervals(
+    records: WateringRecordForAnalysis[],
+    disruptedCycleStarts: Set<string> = new Set()
+  ): number[] {
     if (records.length < 2) return [];
 
     const intervals: number[] = [];
 
     for (let i = 0; i < records.length - 1; i++) {
+      // The cycle after this watering was stretched by circumstance; see disruptedCycleStarts
+      if (disruptedCycleStarts.has(records[i + 1].id)) continue;
+
       const current = new Date(records[i].watered_at);
       const previous = new Date(records[i + 1].watered_at);
       const intervalDays = (current.getTime() - previous.getTime()) / (1000 * 60 * 60 * 24);
@@ -777,8 +860,8 @@ export class WateringPatternAnalyzer {
    * Unified evidence model: combines healthy observations and meaningful postponements.
    *
    * Evidence points:
-   *   + min(LATE_HEALTHY count, 3)           — user confirmed plant looked fine when watered late
-   *   + min(postponements with delay ≥2, 3)  — user actively chose not to water past due date
+   *   + min(LATE_HEALTHY count, 3)  — user confirmed plant looked fine when watered late
+   *   + min("soil still moist" postponements in cycles held off ≥2 days, 3)
    *
    * Threshold: ≥3 points = 'allow'. Any stressed observation = 'veto'.
    */
@@ -851,9 +934,9 @@ export class WateringPatternAnalyzer {
         // Surface postponement context here so the user sees the full picture
         if (postponementSignal && postponementSignal.count > 0) {
           reasoning.push(
-            `You've also postponed watering ${postponementSignal.count} time${postponementSignal.count !== 1 ? 's' : ''} recently` +
+            `The soil was also still moist ${postponementSignal.count} time${postponementSignal.count !== 1 ? 's' : ''} recently when watering was due` +
             (postponementSignal.averageDelayDays > 0
-              ? ` (average ${postponementSignal.averageDelayDays.toFixed(1)} days past due date)`
+              ? ` (fine about ${postponementSignal.averageDelayDays.toFixed(1)} days past due on average)`
               : '')
           );
         }
@@ -906,13 +989,13 @@ export class WateringPatternAnalyzer {
         // Both signals present — strongest evidence, most compelling copy
         reasoning.push(
           `Your plant looked healthy on ${healthyCount} occasion${healthyCount !== 1 ? 's' : ''} when watered late, ` +
-          `and you also postponed watering ${postponeCount} times — strong evidence the current schedule is too aggressive`
+          `and the soil was still moist ${postponeCount} times when watering was due — strong evidence the current schedule is too aggressive`
         );
         reasoning.push(`Extending to ${suggestedSchedule} days aligns with the interval your plant consistently handled well`);
       } else if (postponementSignal?.isSignificant) {
         // Postponements drove the suggestion
         reasoning.push(
-          `You postponed watering ${postponeCount} times (average ${postponementSignal.averageDelayDays.toFixed(1)} days after due date), ` +
+          `The soil was still moist ${postponeCount} times when watering was due (fine about ${postponementSignal.averageDelayDays.toFixed(1)} days past due on average), ` +
           `suggesting the current schedule is more frequent than your plant needs`
         );
         reasoning.push(`Extending to ${suggestedSchedule} days better matches how your plant is actually being cared for`);
@@ -999,11 +1082,7 @@ export class WateringPatternAnalyzer {
         stressedCount: observed.filter(r => r.notes?.startsWith(LATE_STRESSED_PREFIX)).length,
         totalObservations: observed.length,
       },
-      postponementContext: {
-        count: postponementSignal.count,
-        averageDelayDays: Math.round(postponementSignal.averageDelayDays * 10) / 10,
-        isSignificant: postponementSignal.isSignificant,
-      },
+      postponementContext: this.postponementContext(postponementSignal),
       ...this.windowAnnotations(data, window),
     };
   }

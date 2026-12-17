@@ -220,11 +220,7 @@ export function PlantCareTiles({
               data-testid="plant-postpone-button"
             >
               <Clock className="w-5 h-5 shrink-0" />
-              {/* "Push to" drops on the narrowest phones so the label stays on one line */}
-              <span>
-                <span className="max-[379px]:hidden">Push to tomorrow</span>
-                <span className="min-[380px]:hidden">Tomorrow</span>
-              </span>
+              <span>Postpone</span>
             </button>
           )}
           <button

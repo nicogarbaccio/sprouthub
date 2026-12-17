@@ -36,7 +36,7 @@ async function fetchRecords(plantIds: string[], since: Date): Promise<StreakReco
   for (let from = 0; ; from += PAGE_SIZE) {
     const { data, error } = await supabase
       .from('watering_records')
-      .select('plant_id, watered_at, record_type')
+      .select('plant_id, watered_at, record_type, created_at')
       .in('plant_id', plantIds)
       .gte('watered_at', since.toISOString())
       .order('watered_at', { ascending: true })

@@ -1,4 +1,6 @@
 import { CascadingContainer } from "@/components/ui/cascading-container";
+import type { PostponeReason } from "@/utils/watering/postponeReasons";
+import type { PostponeResult } from "@/utils/watering/postponeWatering";
 import MyPlantCard from "./MyPlantCard";
 import EmptyRoomState from "./EmptyRoomState";
 import { UserPlant } from "@/hooks/useUserPlants";
@@ -18,7 +20,11 @@ interface RoomSectionProps {
   onWaterPlant: (plantId: string, notes?: string, wateredAt?: Date) => void;
   onEditPlant: (plant: UserPlant) => void;
   onAddPlant: () => void;
-  onPostponeWatering?: (plantId: string) => void;
+  onPostponeWatering?: (
+    plantId: string,
+    days: number,
+    reason: PostponeReason
+  ) => Promise<PostponeResult>;
   onViewHistory?: (plant: UserPlant) => void;
   onScheduleAdjustment?: (
     plantId: string,
@@ -170,7 +176,7 @@ const RoomSection = ({
                 onEdit={() => onEditPlant(plant)}
                 onPostpone={
                   onPostponeWatering
-                    ? () => onPostponeWatering(plant.id)
+                    ? ({ days, reason }) => onPostponeWatering(plant.id, days, reason)
                     : undefined
                 }
                 onScheduleAdjustment={onScheduleAdjustment}

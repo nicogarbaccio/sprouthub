@@ -49,6 +49,7 @@ import { HouseholdMembersCard } from "@/components/households/HouseholdMembersCa
 import AddPlantDialog from "@/components/AddPlantDialog";
 import EditPlantDialog from "@/components/EditPlantDialog";
 import WateringHistoryDialog from "@/components/WateringHistoryDialog";
+import PostponeConfirmationDialog, { type PostponeChoice } from "@/components/PostponeConfirmationDialog";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -98,6 +99,7 @@ const HouseholdManagement = () => {
   const [wateringHistoryPlant, setWateringHistoryPlant] =
     useState<UserPlant | null>(null);
   const [isWateringHistoryOpen, setIsWateringHistoryOpen] = useState(false);
+  const [postponingPlant, setPostponingPlant] = useState<HouseholdPlant | null>(null);
 
   // Find the current household
   const household = households.find((h) => h.id === householdId);
@@ -135,10 +137,11 @@ const HouseholdManagement = () => {
     }
   };
 
-  const handlePostponePlant = async (plantId: string) => {
+  const handlePostponePlant = async (plantId: string, { days, reason }: PostponeChoice) => {
     try {
-      await postponeWatering(plantId, 1, "Postponed by household member");
-      toast.success("Plant watering postponed successfully!");
+      const result = await postponeWatering(plantId, days, reason);
+      if (result.postponed) toast.success("Plant watering postponed successfully!");
+      return result;
     } catch (error) {
       console.error("Error postponing plant:", error);
       toast.error("Failed to postpone plant watering");
@@ -348,7 +351,7 @@ const HouseholdManagement = () => {
                       plant={plant}
                       onOpen={() => navigate(`/my-plants/${plant.id}`)}
                       onWater={() => handleWaterPlant(plant.id)}
-                      onPostpone={() => handlePostponePlant(plant.id)}
+                      onPostpone={() => setPostponingPlant(plant)}
                       onHistory={() => handleWateringHistory(plant)}
                       onEdit={() => handleEditPlant(plant)}
                     />
@@ -458,6 +461,22 @@ const HouseholdManagement = () => {
             setWateringHistoryPlant(null);
           }}
           onPlantDataChange={refetchPlants}
+        />
+
+        {/* No schedule offer here: only a plant's owner can change its schedule */}
+        <PostponeConfirmationDialog
+          open={postponingPlant !== null}
+          onOpenChange={(open) => !open && setPostponingPlant(null)}
+          onConfirm={(choice) => postponingPlant && handlePostponePlant(postponingPlant.id, choice)}
+          plantName={postponingPlant?.nickname ?? ""}
+          currentNextWatering={
+            postponingPlant
+              ? (calculateWateringSchedule(postponingPlant).effectiveDueDate ?? new Date()).toLocaleDateString("en-US", {
+                  month: "short",
+                  day: "numeric",
+                })
+              : ""
+          }
         />
 
         <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
@@ -601,7 +620,7 @@ function HouseholdPlantRow({
           {calc.isOverdue && (
             <DropdownMenuItem onClick={onPostpone}>
               <Clock />
-              Push to Tomorrow
+              Postpone watering
             </DropdownMenuItem>
           )}
           <DropdownMenuSeparator />

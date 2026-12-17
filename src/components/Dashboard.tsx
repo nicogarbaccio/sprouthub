@@ -438,7 +438,7 @@ const Dashboard = () => {
    * in the one way the rest of the app understands.
    */
   const handlePostponeForRain = async (plantId: string, days: number) => {
-    await postponeWatering(plantId, days, "Rain expected");
+    await postponeWatering(plantId, days, "rain");
   };
 
 

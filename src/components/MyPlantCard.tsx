@@ -1,4 +1,6 @@
 import React, { useState, useMemo, useRef, useEffect } from "react";
+import type { PostponeChoice } from "@/components/PostponeConfirmationDialog";
+import type { PostponeResult } from "@/utils/watering/postponeWatering";
 import {
   AlertTriangle,
   Clock,
@@ -52,7 +54,8 @@ interface MyPlantCardProps {
    */
   onWater: (notes?: string, wateredAt?: Date) => void;
   onEdit: () => void;
-  onPostpone?: () => void;
+  /** Postpones with the reason and days chosen in the dialog */
+  onPostpone?: (choice: PostponeChoice) => Promise<PostponeResult | void>;
   onViewHistory?: () => void;
   onScheduleAdjustment?: (
     plantId: string,
@@ -142,39 +145,19 @@ const MyPlantCard = ({
     setShowWaterConfirmation(true);
   };
 
-  const formatDate = (dateString: string) => {
-    const date = new Date(dateString);
-    const displayDate = new Date(
-      date.getUTCFullYear(),
-      date.getUTCMonth(),
-      date.getUTCDate()
-    );
-    if (date.getUTCHours() < 4) {
-      displayDate.setUTCDate(displayDate.getUTCDate() - 1);
-    }
-    return displayDate.toLocaleDateString("en-US", {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-      timeZone: "UTC",
-    });
-  };
-
-  const getTomorrowDate = () => {
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    return formatDate(tomorrow.toISOString());
-  };
-
   const handlePostponeClick = () => {
     setShowPostponeConfirmation(true);
   };
 
-  const handleConfirmPostpone = async () => {
+  const handleConfirmPostpone = async (choice: PostponeChoice) => {
     if (onPostpone) {
-      await onPostpone();
+      return onPostpone(choice);
     }
   };
+
+  const handleAcceptScheduleOffer = onScheduleAdjustment
+    ? (newSchedule: number) => onScheduleAdjustment(id, newSchedule)
+    : undefined;
 
   const handleConfirmWater = async (notes?: string) => {
     onWater(notes);
@@ -410,7 +393,6 @@ const MyPlantCard = ({
         lastWateredDate={lastWateredDate}
         suggestedWateringDays={suggestedWateringDays}
         nextWateringDue={nextWateringDue}
-        postponedNextWatering={getTomorrowDate()}
         showOverwateringWarning={showOverwateringWarning}
         daysSinceLastWatered={daysSinceLastWatered}
         showWaterConfirmation={showWaterConfirmation}
@@ -435,6 +417,7 @@ const MyPlantCard = ({
         showPostponeConfirmation={showPostponeConfirmation}
         onPostponeConfirmationChange={setShowPostponeConfirmation}
         onConfirmPostpone={handleConfirmPostpone}
+        onAcceptScheduleOffer={handleAcceptScheduleOffer}
       />
     </>
   );

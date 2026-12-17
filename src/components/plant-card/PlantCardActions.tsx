@@ -26,7 +26,8 @@ interface PlantCardActionsProps {
   onPostponeClick: () => void;
   onEdit: () => void;
   onViewHistory?: () => void;
-  onPostpone?: () => void;
+  /** Only checked for presence: the menu item opens the postpone dialog via onPostponeClick */
+  onPostpone?: unknown;
   onJournalClick: () => void;
   onJournalHover: () => void;
   isFertilizationDue?: boolean;
@@ -81,7 +82,7 @@ export function PlantCardActions({
             onPostpone && (
               <DropdownMenuItem onClick={onPostponeClick}>
                 <Clock />
-                Push to Tomorrow
+                Postpone watering
               </DropdownMenuItem>
             )}
 

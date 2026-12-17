@@ -10,6 +10,8 @@ export interface PostponementRecord {
   plant_id: string;
   watered_at: string;
   notes: string;
+  /** When the postponement was made; `watered_at` is the day it lands on */
+  created_at?: string;
 }
 
 /**
@@ -52,7 +54,7 @@ export const usePostponementData = () => {
 
         const { data, error } = await supabase
           .from('watering_records')
-          .select('plant_id, watered_at, notes')
+          .select('plant_id, watered_at, notes, created_at')
           .in('plant_id', plantIds)
           .eq('record_type', WATERING_RECORD_TYPE.postponement)
           .order('watered_at', { ascending: false });

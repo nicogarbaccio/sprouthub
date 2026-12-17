@@ -96,6 +96,42 @@ async function loadAndAnalyze(plantId: string): Promise<WateringPatternData & { 
   return { ...data, analysis: wateringPatternAnalyzer.analyzePattern(data) };
 }
 
+/** A longer schedule to offer right after the user found the soil still moist */
+export interface ScheduleOffer {
+  currentSchedule: number;
+  suggestedSchedule: number;
+  reasoning: string[];
+}
+
+/**
+ * The longer schedule the analysis now supports for a plant, if any, so the postpone dialog can
+ * offer it in the moment instead of leaving it for the tips badge. It is the same suggestion the
+ * badge would show, from the same analysis, so the two can't disagree. Nothing is offered when
+ * the user has dismissed schedule tips for this plant.
+ */
+export async function findLongerScheduleOffer(plantId: string): Promise<ScheduleOffer | null> {
+  const [loaded, dismissed] = await Promise.all([
+    loadAndAnalyze(plantId),
+    supabase
+      .from('dismissed_pattern_insights')
+      .select('insight_type')
+      .eq('user_plant_id', plantId)
+      .eq('insight_type', 'schedule_adjustment')
+      .limit(1),
+  ]);
+  if (dismissed.error) throw dismissed.error;
+  if (dismissed.data?.length) return null;
+
+  const analysis = loaded?.analysis;
+  if (!analysis?.suggestedAdjustment || analysis.suggestedAdjustment <= analysis.currentSchedule) return null;
+
+  return {
+    currentSchedule: analysis.currentSchedule,
+    suggestedSchedule: analysis.suggestedAdjustment,
+    reasoning: analysis.adjustmentReasoning ?? [],
+  };
+}
+
 interface UseWateringPatternAnalysisOptions {
   plantId?: string;
   autoRefresh?: boolean;

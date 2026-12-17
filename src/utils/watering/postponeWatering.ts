@@ -12,11 +12,24 @@
 
 import { supabase } from '@/integrations/supabase/client';
 import { POSTPONEMENT_PREFIX, WATERING_RECORD_TYPE } from './notesPrefixes';
+import { POSTPONE_REASON_NOTES, type PostponeReason } from './postponeReasons';
+import { selectActivePostponement } from './postponement';
+import type { ScheduleOffer } from '@/hooks/useWateringPatternAnalysis';
 
 /** Hour of the target day a postponement lands on, for consistency across the app. */
 const POSTPONEMENT_HOUR = 9;
 
-const DEFAULT_POSTPONE_REASON = "Watering postponed - plant didn't need water yet";
+/** What a postpone action in the UI resolves to */
+export interface PostponeResult {
+    postponed: boolean;
+    /**
+     * A longer schedule the analysis now supports, offered after a "soil still moist" postpone.
+     * Null for other reasons, when there's nothing to offer, or if it couldn't be worked out.
+     */
+    scheduleOffer: ScheduleOffer | null;
+}
+
+export const NOT_POSTPONED: PostponeResult = { postponed: false, scheduleOffer: null };
 
 export type PostponeOutcome =
     | {
@@ -27,6 +40,7 @@ export type PostponeOutcome =
         notes: string;
         /** Days deferred, after normalisation. */
         days: number;
+        reason: PostponeReason;
     }
     | { status: 'already_postponed' };
 
@@ -35,8 +49,12 @@ export interface PostponePlantWateringParams {
     userId: string;
     /** Days to defer. Defaults to 1. Rain delay suggests 1–3 based on forecast probability. */
     days?: number;
-    /** Human-readable cause, recorded in the notes. */
-    reason?: string;
+    /**
+     * Why the user is holding off. Defaults to `not_needed`, the only reason pattern analysis
+     * counts as evidence for a longer schedule, which is what every postponement meant before
+     * the app asked.
+     */
+    reason?: PostponeReason;
     /**
      * The plant's current `postponement_count`, if the caller already has it. Passing it avoids a
      * read; omitting it means the count is fetched.
@@ -48,10 +66,11 @@ export interface PostponePlantWateringParams {
  * Builds the notes string for a postponement record.
  *
  * The `POSTPONEMENT:` prefix is still written alongside `record_type` because it is
- * human-readable in the watering history UI. `record_type` is what queries filter on.
+ * human-readable in the watering history UI. `record_type` and `postpone_reason` are what
+ * queries and analysis read.
  */
-export function buildPostponementNotes(reason?: string): string {
-    return `${POSTPONEMENT_PREFIX} ${reason || DEFAULT_POSTPONE_REASON}`;
+export function buildPostponementNotes(reason: PostponeReason = 'not_needed'): string {
+    return `${POSTPONEMENT_PREFIX} ${POSTPONE_REASON_NOTES[reason]}`;
 }
 
 /** The instant a postponement of `days` from now should land on. */
@@ -78,21 +97,42 @@ export function getPendingPostponementCutoff(now: Date = new Date()): Date {
 }
 
 /**
- * Whether the plant already has a pending postponement (one landing tomorrow or later).
+ * Whether the plant already has a pending postponement: one landing tomorrow or later, made
+ * since the plant was last watered.
  *
  * Postponing twice would stack deferrals the user never asked for, so this is checked first.
+ * One made before the last watering is resolved even if its day hasn't come, the same rule
+ * `selectActivePostponement` applies when deciding the due date.
  */
 async function hasPendingPostponement(plantId: string): Promise<boolean> {
-    const { data, error } = await supabase
-        .from('watering_records')
-        .select('id')
-        .eq('plant_id', plantId)
-        .eq('record_type', WATERING_RECORD_TYPE.postponement)
-        .gte('watered_at', getPendingPostponementCutoff().toISOString())
-        .limit(1);
+    const [pendingResult, lastWateringResult] = await Promise.all([
+        supabase
+            .from('watering_records')
+            .select('watered_at, created_at')
+            .eq('plant_id', plantId)
+            .eq('record_type', WATERING_RECORD_TYPE.postponement)
+            .gte('watered_at', getPendingPostponementCutoff().toISOString())
+            .order('watered_at', { ascending: false }),
+        supabase
+            .from('watering_records')
+            .select('watered_at')
+            .eq('plant_id', plantId)
+            .eq('record_type', WATERING_RECORD_TYPE.watering)
+            .order('watered_at', { ascending: false })
+            .limit(1)
+            .maybeSingle(),
+    ]);
 
-    if (error) throw error;
-    return Boolean(data && data.length > 0);
+    if (pendingResult.error) throw pendingResult.error;
+    if (lastWateringResult.error) throw lastWateringResult.error;
+
+    const pending = pendingResult.data ?? [];
+    if (pending.length === 0) return false;
+
+    const lastWateredAt = lastWateringResult.data?.watered_at;
+    // Never watered: there is no cycle to resolve the postponement, so any pending one counts
+    if (!lastWateredAt) return true;
+    return selectActivePostponement(pending, lastWateredAt) !== null;
 }
 
 /**
@@ -105,7 +145,7 @@ export async function postponePlantWatering({
     plantId,
     userId,
     days = 1,
-    reason,
+    reason = 'not_needed',
     currentPostponementCount,
 }: PostponePlantWateringParams): Promise<PostponeOutcome> {
     if (await hasPendingPostponement(plantId)) {
@@ -122,6 +162,7 @@ export async function postponePlantWatering({
         watered_at: postponementDate,
         notes,
         record_type: WATERING_RECORD_TYPE.postponement,
+        postpone_reason: reason,
         performed_by: userId,
     });
 
@@ -129,15 +170,14 @@ export async function postponePlantWatering({
 
     await incrementPostponementCount(plantId, postponementDate, currentPostponementCount);
 
-    return { status: 'postponed', postponementDate, notes, days: deferDays };
+    return { status: 'postponed', postponementDate, notes, days: deferDays, reason };
 }
 
 /**
- * Records that the user chose not to water.
+ * Records that the user chose not to water, whatever the reason.
  *
- * Each postponement is a "soil was still moist" signal that pattern analysis uses to detect an
- * over-aggressive schedule. Failure here is non-fatal: `watering_records` remains the source of
- * truth, so the count is a convenience rather than the record itself.
+ * The count only feeds analytics; pattern analysis reads `watering_records` and their
+ * `postpone_reason` directly. Failure here is non-fatal for the same reason.
  */
 async function incrementPostponementCount(
     plantId: string,

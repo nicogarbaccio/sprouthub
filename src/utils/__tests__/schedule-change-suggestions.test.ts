@@ -69,7 +69,8 @@ describe('accepting a care tip', () => {
       analysisDate: new Date('2026-12-06T20:00:00Z'),
     });
 
-    expect(schedules).toEqual([10]);
+    // Fine a week past due (Nov 24 → Dec 1), but one step grows the schedule by at most half
+    expect(schedules).toEqual([11]);
     // Only one tip carries a change; postponements don't offer a second number
     expect(insights.filter((i) => i.suggestion)).toHaveLength(1);
   });
@@ -77,7 +78,7 @@ describe('accepting a care tip', () => {
   it('does not offer another change straight after it is accepted', () => {
     const { schedules, analysis } = offered({
       records: ficusHistory,
-      suggestedDays: 10,
+      suggestedDays: 11,
       previousScheduleDays: 7,
       scheduleChangedAt: acceptedAt,
       analysisDate: new Date(acceptedAt.getTime() + 60_000),
@@ -87,13 +88,13 @@ describe('accepting a care tip', () => {
     expect(analysis.suggestedAdjustment).toBeUndefined();
     // The tips sheet can say why it's waiting
     expect(analysis.scheduleChangedAt).toBe(acceptedAt.toISOString());
-    expect(analysis.analysisWindowNote).toMatch(/since the schedule changed to every 10 days/);
+    expect(analysis.analysisWindowNote).toMatch(/since the schedule changed to every 11 days/);
   });
 
   it('still offers nothing a week later when the new schedule is followed', () => {
     const { schedules } = offered({
-      records: [watering('2026-12-15T14:00:00Z'), ...ficusHistory],
-      suggestedDays: 10,
+      records: [watering('2026-12-16T14:00:00Z'), ...ficusHistory],
+      suggestedDays: 11,
       previousScheduleDays: 7,
       scheduleChangedAt: acceptedAt,
       analysisDate: new Date('2026-12-15T15:00:00Z'),
@@ -124,21 +125,28 @@ describe('accepting a care tip', () => {
       applied.push(schedule);
     }
 
-    expect(applied).toEqual([10]);
+    expect(applied).toEqual([11]);
   });
 
-  it('does not push further out even without a recorded change time (changes made before it was tracked)', () => {
-    // The old postponement tip offered 14 here: re-measured against 10 days, the postponements
-    // that weren't late any more were dropped and the remaining one inflated the average delay.
-    // The postponement-only suggestion now needs the same evidence as any "water less often"
-    // tip, and against 10 days only one postponement is meaningfully late.
-    const { schedules } = offered({
-      records: ficusHistory,
-      suggestedDays: 10,
-      analysisDate: new Date('2026-12-07T02:00:00Z'),
-    });
+  it('never goes past how long the plant was last found fine, even without a recorded change time', () => {
+    // Changes made before schedule_changed_at was tracked can't clip the evidence, so the same
+    // postponements are re-measured against each new schedule. They still can't run away: the
+    // soil was last found moist on Dec 1, two weeks after the Nov 17 watering, so 14 days is as
+    // far as they can justify however often a tip is accepted.
+    let schedule = 7;
+    const applied: number[] = [];
+    for (let step = 0; step < 5; step++) {
+      const { schedules } = offered({
+        records: ficusHistory,
+        suggestedDays: schedule,
+        analysisDate: new Date(acceptedAt.getTime() + step * 60_000),
+      });
+      if (schedules.length === 0) break;
+      schedule = schedules[0];
+      applied.push(schedule);
+    }
 
-    expect(schedules).toEqual([]);
+    expect(applied).toEqual([11, 14]);
   });
 });
 
@@ -166,7 +174,7 @@ describe('new evidence after a change', () => {
 
     expect(schedules).toHaveLength(1);
     expect(schedules[0]).toBeGreaterThan(10);
-    expect(insights.find((i) => i.type === 'schedule_adjustment')?.suggestion?.reasoning.join(' ')).toMatch(/held off watering 3 times/);
+    expect(insights.find((i) => i.type === 'schedule_adjustment')?.suggestion?.reasoning.join(' ')).toMatch(/still moist 3 times/);
   });
 
   it('measures a postponement right after the change against the watering before it', () => {

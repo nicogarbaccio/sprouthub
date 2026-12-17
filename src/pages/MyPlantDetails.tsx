@@ -1,4 +1,5 @@
 import { useParams, useNavigate } from "react-router-dom";
+import type { PostponeChoice } from "@/components/PostponeConfirmationDialog";
 import { useAuth } from "@/contexts/AuthContext";
 import { useState, useMemo, useCallback, useEffect } from "react";
 import { useUserPlants } from "@/hooks/useUserPlants";
@@ -124,12 +125,6 @@ const MyPlantDetails = () => {
     });
   };
 
-  const getTomorrowDate = () => {
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    return formatDate(tomorrow.toISOString());
-  };
-
   const handleConfirmWater = useCallback(
     async (notes?: string) => {
       if (plant) {
@@ -152,11 +147,14 @@ const MyPlantDetails = () => {
     [plant, waterPlant, notifyWateringSuccess],
   );
 
-  const handleConfirmPostpone = useCallback(async () => {
-    if (plant) {
-      await postponeWatering(plant.id);
-    }
-  }, [plant, postponeWatering]);
+  const handleConfirmPostpone = useCallback(
+    async ({ days, reason }: PostponeChoice) => {
+      if (plant) {
+        return postponeWatering(plant.id, days, reason);
+      }
+    },
+    [plant, postponeWatering],
+  );
 
   const handleConfirmDelete = useCallback(async () => {
     if (plant) {
@@ -271,7 +269,7 @@ const MyPlantDetails = () => {
                   plantName={plant.nickname}
                   onWaterAnyway={() => setShowWaterConfirmation(true)}
                   onPostpone={(days) =>
-                    postponeWatering(plant.id, days, "Rain expected")
+                    postponeWatering(plant.id, days, "rain")
                   }
                 />
               </div>
@@ -434,12 +432,14 @@ const MyPlantDetails = () => {
         showPostponeConfirmation={showPostponeConfirmation}
         onPostponeConfirmationChange={setShowPostponeConfirmation}
         onConfirmPostpone={handleConfirmPostpone}
+        onAcceptScheduleOffer={async (newSchedule) => {
+          if (await updatePlantSchedule(plant.id, newSchedule)) {
+            refreshAnalysis();
+          }
+        }}
         currentNextWatering={formatDate(
-          plant.postponement_date ||
-            plant.latest_watering ||
-            new Date().toISOString(),
+          (wateringCalc.effectiveDueDate ?? new Date()).toISOString(),
         )}
-        postponedNextWatering={getTomorrowDate()}
         showDeleteConfirmation={showDeleteConfirmation}
         onDeleteConfirmationChange={setShowDeleteConfirmation}
         onConfirmDelete={handleConfirmDelete}

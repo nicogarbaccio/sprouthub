@@ -8,7 +8,12 @@ import { utilityToast } from '@/utils/notifications/toast';
 import { useUserHouseholdMemberships } from '@/hooks/useUserHouseholdMemberships';
 import { usePostponementData } from '@/hooks/usePostponementData';
 import { selectActivePostponement } from '@/utils/watering/postponement';
-import { postponePlantWatering } from '@/utils/watering/postponeWatering';
+import {
+  NOT_POSTPONED,
+  postponePlantWatering,
+  type PostponeResult,
+} from '@/utils/watering/postponeWatering';
+import type { PostponeReason } from '@/utils/watering/postponeReasons';
 import { isDuplicateWatering } from '@/utils/watering/recentWatering';
 import { WATERING_RECORD_TYPE } from '@/utils/watering/notesPrefixes';
 import { fetchOverwateringRisks, indexOverwateringRisks } from '@/utils/plants/fetchOverwateringRisks';
@@ -457,9 +462,9 @@ export const useHouseholdPlants = () => {
   const postponeWatering = async (
     plantId: string,
     days: number = 1,
-    reason?: string
-  ) => {
-    if (!user) return;
+    reason: PostponeReason = 'not_needed'
+  ): Promise<PostponeResult> => {
+    if (!user) return NOT_POSTPONED;
 
     const tracker = trackOperation(HOOK_NAME, 'postponeWatering');
 
@@ -480,11 +485,13 @@ export const useHouseholdPlants = () => {
           "This plant's watering is already postponed"
         );
         tracker.complete({ plantId, alreadyPostponed: true });
-        return;
+        return NOT_POSTPONED;
       }
 
       await fetchPlants();
-      tracker.complete({ plantId });
+      tracker.complete({ plantId, reason });
+      // No schedule offer: household members can't all change a plant's schedule
+      return { postponed: true, scheduleOffer: null };
     } catch (error) {
       tracker.fail(error);
       handleApiError(error, 'Failed to postpone watering', toast);

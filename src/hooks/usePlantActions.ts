@@ -5,12 +5,32 @@ import { parseDateOnly } from '@/utils/watering/schedule';
 import { hookLogger, trackOperation } from '@/utils/hookLogging';
 import { handleApiError } from '@/utils/errorHandling';
 import { WATERING_RECORD_TYPE } from '@/utils/watering/notesPrefixes';
-import { postponePlantWatering } from '@/utils/watering/postponeWatering';
+import {
+  NOT_POSTPONED,
+  postponePlantWatering,
+  type PostponeResult,
+} from '@/utils/watering/postponeWatering';
+import type { PostponeReason } from '@/utils/watering/postponeReasons';
+import { findLongerScheduleOffer } from '@/hooks/useWateringPatternAnalysis';
 import { isDuplicateWatering } from '@/utils/watering/recentWatering';
 import type { UserPlant } from '@/hooks/useUserPlants';
 import { markJustWatered } from '@/hooks/useJustWatered';
 
 const HOOK_NAME = 'usePlantActions';
+
+/**
+ * The longer schedule to offer after a postpone, if the soil was still moist and the analysis
+ * now supports one. Failure only loses the offer; the postpone itself has already succeeded.
+ */
+export async function offerAfterPostpone(plantId: string, reason: PostponeReason) {
+  if (reason !== 'not_needed') return null;
+  try {
+    return await findLongerScheduleOffer(plantId);
+  } catch (error) {
+    hookLogger.warn(HOOK_NAME, 'Could not check for a schedule offer after postponing', { plantId, error });
+    return null;
+  }
+}
 
 interface UsePlantActionsParams {
   plants: UserPlant[];
@@ -161,25 +181,11 @@ export const usePlantActions = ({
         // Non-fatal — watering_records is the source of truth for analysis
       }
 
-      // Delete any *pending* (future-dated) postponement. Without this the plant reads
-      // back as postponed immediately after being watered: postponements are selected by
-      // "watered_at newer than the last watering", and a postponement dated tomorrow is
-      // always newer than a watering recorded now.
-      // Past postponements are intentionally left alone — they are real evidence that the
-      // user checked the soil and found it moist, which pattern analysis relies on.
-      const { error: clearPostponementError } = await supabase
-        .from('watering_records')
-        .delete()
-        .eq('plant_id', plantId)
-        .eq('record_type', WATERING_RECORD_TYPE.postponement)
-        .gt('watered_at', wateringDate);
-
-      if (clearPostponementError) {
-        hookLogger.warn(HOOK_NAME, 'Could not clear pending postponement', {
-          error: clearPostponementError,
-        });
-        // Non-fatal — the watering itself succeeded
-      }
+      // A postponement still pending when the plant is watered is left in place. It is resolved
+      // by the watering because it was *made* before it (selectActivePostponement and the care
+      // streak go by created_at), and it is evidence pattern analysis needs: "check again in 3
+      // days" followed by watering the next day still means the soil was moist when checked.
+      // Deleting it, as this used to, also lost that evidence.
 
       // Create the actual watering record
       const { error } = await supabase
@@ -229,14 +235,15 @@ export const usePlantActions = ({
    * @param days - how many days to defer, defaulting to 1. Rain delay suggests 1–3 days
    *   depending on forecast probability, and postponement is the only mechanism that moves a
    *   due date, so it has to be able to express more than "tomorrow".
-   * @param reason - optional human-readable cause, recorded in the postponement notes
+   * @param reason - why the user is holding off. Only `not_needed` counts toward a longer
+   *   schedule, and only then is a schedule offer looked up.
    */
   const postponeWatering = async (
     plantId: string,
     days: number = 1,
-    reason?: string
-  ) => {
-    if (!user) return false;
+    reason: PostponeReason = 'not_needed'
+  ): Promise<PostponeResult> => {
+    if (!user) return NOT_POSTPONED;
 
     const tracker = trackOperation(HOOK_NAME, 'postponeWatering');
 
@@ -259,7 +266,7 @@ export const usePlantActions = ({
           "This plant's watering is already postponed"
         );
         tracker.complete({ plantId, alreadyPostponed: true });
-        return true;
+        return NOT_POSTPONED;
       }
 
       // Optimistically update the UI
@@ -282,16 +289,16 @@ export const usePlantActions = ({
           : `${plantName} watering pushed out ${outcome.days} days`
       );
 
-      // Fetch fresh data in the background to ensure accuracy
-      await fetchPlants();
-      tracker.complete({ plantId });
-      return true;
+      // Fetch fresh data to ensure accuracy, and see whether a longer schedule is now supported
+      const [, scheduleOffer] = await Promise.all([fetchPlants(), offerAfterPostpone(plantId, reason)]);
+      tracker.complete({ plantId, reason });
+      return { postponed: true, scheduleOffer };
     } catch (error) {
       tracker.fail(error);
       handleApiError(error, 'Failed to postpone watering', toast);
       // Revert optimistic update on error
       await fetchPlants();
-      return false;
+      return NOT_POSTPONED;
     }
   };
 

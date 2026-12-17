@@ -213,7 +213,7 @@ Deno.serve(async (req: Request) => {
         // plants the user has explicitly deferred, contradicting the UI.
         const { data: postponementRows, error: postponementError } = await supabase
           .from('watering_records')
-          .select('plant_id, watered_at, notes')
+          .select('plant_id, watered_at, notes, created_at')
           .in('plant_id', plants.map(p => p.id))
           .like('notes', POSTPONEMENT_LIKE_PATTERN)
           .order('watered_at', { ascending: false });
@@ -224,10 +224,11 @@ Deno.serve(async (req: Request) => {
           // but log it — the result may be noisier than the UI.
         }
 
-        const postponementsByPlant = new Map<string, { watered_at: string; notes: string | null }[]>();
+        const postponementsByPlant = new Map<string, { watered_at: string; notes: string | null; created_at: string | null }[]>();
         for (const row of postponementRows || []) {
           const list = postponementsByPlant.get(row.plant_id) || [];
-          list.push({ watered_at: row.watered_at, notes: row.notes });
+          // created_at decides which watering cycle a postponement belongs to; see selectActivePostponement
+          list.push({ watered_at: row.watered_at, notes: row.notes, created_at: row.created_at });
           postponementsByPlant.set(row.plant_id, list);
         }
 

@@ -18,7 +18,8 @@ import {
   confirmTitleClasses,
 } from "@/components/settings/SettingsUI";
 import WaterConfirmationDialog from "@/components/WaterConfirmationDialog";
-import PostponeConfirmationDialog from "@/components/PostponeConfirmationDialog";
+import PostponeConfirmationDialog, { type PostponeChoice } from "@/components/PostponeConfirmationDialog";
+import type { PostponeResult } from "@/utils/watering/postponeWatering";
 import EditPlantDialog from "@/components/EditPlantDialog";
 import WateringHistoryDialog from "@/components/WateringHistoryDialog";
 import FullscreenImageModal from "@/components/ui/fullscreen-image-modal";
@@ -78,9 +79,10 @@ interface PlantDetailDialogsProps {
   // Postpone dialog
   showPostponeConfirmation: boolean;
   onPostponeConfirmationChange: (open: boolean) => void;
-  onConfirmPostpone: () => Promise<void>;
+  onConfirmPostpone: (choice: PostponeChoice) => Promise<PostponeResult | void>;
+  /** Applies a longer schedule offered after a "soil still moist" postpone */
+  onAcceptScheduleOffer?: (newSchedule: number) => Promise<unknown>;
   currentNextWatering: string;
-  postponedNextWatering: string;
 
   // Delete dialog
   showDeleteConfirmation: boolean;
@@ -119,8 +121,8 @@ const PlantDetailDialogs = ({
   showPostponeConfirmation,
   onPostponeConfirmationChange,
   onConfirmPostpone,
+  onAcceptScheduleOffer,
   currentNextWatering,
-  postponedNextWatering,
   showDeleteConfirmation,
   onDeleteConfirmationChange,
   onConfirmDelete,
@@ -192,9 +194,9 @@ const PlantDetailDialogs = ({
         open={showPostponeConfirmation}
         onOpenChange={onPostponeConfirmationChange}
         onConfirm={onConfirmPostpone}
+        onAcceptScheduleOffer={onAcceptScheduleOffer}
         plantName={plant.nickname}
         currentNextWatering={currentNextWatering}
-        postponedNextWatering={postponedNextWatering}
       />
 
       <AlertDialog

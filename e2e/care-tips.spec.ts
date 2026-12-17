@@ -73,7 +73,7 @@ let userId: string;
 
 /**
  * (Re)creates a plant named `nickname` on a 7-day schedule with HISTORY, which earns it one
- * pending tip: extend to 10 days. Returns its id.
+ * pending tip: extend to 11 days. Returns its id.
  */
 async function seedPlant(nickname: string): Promise<string> {
   const db = admin();
@@ -98,6 +98,9 @@ async function seedPlant(nickname: string): Promise<string> {
     HISTORY.map((r) => ({
       plant_id: plant.id,
       watered_at: new Date(Date.parse(r.at) + shift).toISOString(),
+      // Analysis places a postponement in its cycle by when it was made, so a seeded row
+      // must not look like it was made today, after every watering
+      created_at: new Date(Date.parse(r.at) + shift).toISOString(),
       record_type: r.type,
       notes: r.type === 'postponement' ? "POSTPONEMENT: Watering postponed - plant didn't need water yet" : r.notes ?? null,
       performed_by: userId,
@@ -136,7 +139,7 @@ test('accepting a schedule tip applies it once and records the change', async ({
   const sheet = page.getByRole('dialog');
   await expect(sheet.getByText('Schedule Extension Suggested')).toBeVisible();
   await expect(sheet.getByText('7d', { exact: true })).toBeVisible();
-  await expect(sheet.getByText('10d', { exact: true })).toBeVisible();
+  await expect(sheet.getByText('11d', { exact: true })).toBeVisible();
   // One change on offer, not a second differently-computed one
   await expect(sheet.getByRole('button', { name: 'Apply Change' })).toHaveCount(1);
 
@@ -156,7 +159,7 @@ test('accepting a schedule tip applies it once and records the change', async ({
         .single();
       return data;
     })
-    .toMatchObject({ suggested_watering_days: 10, previous_watering_days: 7, schedule_changed_at: expect.any(String) });
+    .toMatchObject({ suggested_watering_days: 11, previous_watering_days: 7, schedule_changed_at: expect.any(String) });
 });
 
 test('no further schedule tip appears on the card after the change', async ({ page }) => {
@@ -176,7 +179,7 @@ test('the details page waits for waterings on the new schedule', async ({ page }
   await page.goto(`/my-plants/${plantId}`);
   await loaded;
 
-  await expect(page.getByText('Every 10 days')).toBeVisible({ timeout: 15000 });
+  await expect(page.getByText('Every 11 days')).toBeVisible({ timeout: 15000 });
   await expect(page.getByText('Learning your rhythm')).toBeVisible();
   await expect(page.locator('button', { hasText: /\btips?\b/i })).toHaveCount(0);
 });
@@ -201,7 +204,7 @@ test('watering on the new schedule does not pop up another schedule tip', async 
   }).toPass({ timeout: 3000, intervals: [500, 1000, 1500] });
 
   const { data } = await admin().from('user_plants').select('suggested_watering_days').eq('id', plantId).single();
-  expect(data?.suggested_watering_days).toBe(10);
+  expect(data?.suggested_watering_days).toBe(11);
 });
 
 test.describe('tips update without a reload', () => {
@@ -240,9 +243,9 @@ test.describe('tips update without a reload', () => {
     await sheet.getByRole('button', { name: 'Apply Change' }).click();
     await expect(sheet).toBeHidden();
 
-    await expect(page.getByText('Every 10 days')).toBeVisible();
+    await expect(page.getByText('Every 11 days')).toBeVisible();
     await expect(tipsButton).toHaveCount(0);
-    expect(await scheduleOf(liveId)).toBe(10);
+    expect(await scheduleOf(liveId)).toBe(11);
   });
 
   test('applying the tip from the dashboard removes it from the suggestions', async ({ page }) => {
@@ -259,7 +262,7 @@ test.describe('tips update without a reload', () => {
     const entry = sheet.locator('section').filter({ has: page.getByRole('heading', { name: LIVE_NICKNAME, exact: true }) });
     await entry.getByRole('button', { name: 'Apply Change' }).click();
 
-    await expect.poll(() => scheduleOf(liveId)).toBe(10);
+    await expect.poll(() => scheduleOf(liveId)).toBe(11);
     await expect(dismissThisPlant).toHaveCount(0);
   });
 
@@ -277,6 +280,6 @@ test.describe('tips update without a reload', () => {
     await reanalyzed;
 
     await expect(tipBadge(page, LIVE_NICKNAME)).toHaveCount(0);
-    expect(await scheduleOf(liveId)).toBe(10);
+    expect(await scheduleOf(liveId)).toBe(11);
   });
 });

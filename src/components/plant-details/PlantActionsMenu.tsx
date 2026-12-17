@@ -62,7 +62,7 @@ const PlantActionsMenu = ({
         {canPostpone && (
           <DropdownMenuItem onClick={onPostponeClick}>
             <Clock />
-            Push to Tomorrow
+            Postpone watering
           </DropdownMenuItem>
         )}
 

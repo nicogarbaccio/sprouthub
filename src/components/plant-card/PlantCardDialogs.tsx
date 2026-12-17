@@ -1,5 +1,6 @@
 import WaterConfirmationDialog from "@/components/WaterConfirmationDialog";
-import PostponeConfirmationDialog from "@/components/PostponeConfirmationDialog";
+import PostponeConfirmationDialog, { type PostponeChoice } from "@/components/PostponeConfirmationDialog";
+import type { PostponeResult } from "@/utils/watering/postponeWatering";
 import FullscreenImageModal from "@/components/ui/fullscreen-image-modal";
 import { PatternSuggestionsDialog } from "@/components/watering-patterns";
 import PatternTipsModal from "@/components/watering-patterns/PatternTipsModal";
@@ -13,7 +14,6 @@ interface PlantCardDialogsProps {
   lastWateredDate?: string;
   suggestedWateringDays: number;
   nextWateringDue: string;
-  postponedNextWatering: string;
   showOverwateringWarning: boolean;
   daysSinceLastWatered: number | undefined;
 
@@ -43,7 +43,9 @@ interface PlantCardDialogsProps {
 
   showPostponeConfirmation: boolean;
   onPostponeConfirmationChange: (open: boolean) => void;
-  onConfirmPostpone: () => Promise<void>;
+  onConfirmPostpone: (choice: PostponeChoice) => Promise<PostponeResult | void>;
+  /** Applies a longer schedule offered after a "soil still moist" postpone */
+  onAcceptScheduleOffer?: (newSchedule: number) => Promise<unknown>;
 }
 
 export function PlantCardDialogs({
@@ -53,7 +55,6 @@ export function PlantCardDialogs({
   lastWateredDate,
   suggestedWateringDays,
   nextWateringDue,
-  postponedNextWatering,
   showOverwateringWarning,
   daysSinceLastWatered,
 
@@ -84,6 +85,7 @@ export function PlantCardDialogs({
   showPostponeConfirmation,
   onPostponeConfirmationChange,
   onConfirmPostpone,
+  onAcceptScheduleOffer,
 }: PlantCardDialogsProps) {
   return (
     <>
@@ -144,9 +146,9 @@ export function PlantCardDialogs({
         open={showPostponeConfirmation}
         onOpenChange={onPostponeConfirmationChange}
         onConfirm={onConfirmPostpone}
+        onAcceptScheduleOffer={onAcceptScheduleOffer}
         plantName={name}
         currentNextWatering={nextWateringDue}
-        postponedNextWatering={postponedNextWatering}
       />
     </>
   );
