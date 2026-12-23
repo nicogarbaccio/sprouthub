@@ -175,6 +175,7 @@ export const useUserPlants = () => {
   const {
     data: plants = [],
     isLoading: queryLoading,
+    isFetching: refreshing,
     refetch,
   } = useQuery({
     queryKey: [USER_PLANTS_QUERY_KEY, user?.id],
@@ -248,6 +249,8 @@ export const useUserPlants = () => {
   return {
     plants,
     loading,
+    /** Also true while a list already on screen is being brought up to date */
+    refreshing,
     overwateringByPlantId,
     fetchPlants,
     addPlant,

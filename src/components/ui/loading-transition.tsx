@@ -67,7 +67,9 @@ export const LoadingTransition = ({
   const fadeInContent = skeletonWasShown.current;
 
   return (
-    <div className={`relative ${className}`}>
+    // Full height until content arrives, so the footer waits below the fold instead of
+    // appearing partway up the page and being pushed down
+    <div className={`relative ${hasLoaded ? "" : "min-h-dvh"} ${className}`}>
       {/* Content layer — only mounted after first load completes */}
       {hasLoaded && (
         <div
@@ -114,5 +116,5 @@ export function DelayedSkeleton({ children, delay = 200 }: { children: React.Rea
     const timer = setTimeout(() => setVisible(true), delay);
     return () => clearTimeout(timer);
   }, [delay]);
-  return visible ? <>{children}</> : null;
+  return visible ? <>{children}</> : <div className="min-h-dvh" />;
 }

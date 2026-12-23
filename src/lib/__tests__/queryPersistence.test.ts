@@ -1,6 +1,14 @@
 import { describe, it, expect } from 'vitest';
 import { QueryClient, type Query } from '@tanstack/react-query';
-import { persistOptions, clearPersistedQueries, markRestoredQueriesStale } from '../queryPersistence';
+import {
+  persistOptions,
+  clearPersistedQueries,
+  markRestoredQueriesStale,
+  persistLastKnownValues,
+  serializeCache,
+  deserializeCache,
+  LAST_KNOWN_KEY,
+} from '../queryPersistence';
 
 const fakeQuery = (meta: Record<string, unknown> | undefined, status: 'success' | 'error' | 'pending') =>
   ({ meta, state: { status } }) as unknown as Query;
@@ -37,5 +45,17 @@ describe('queryPersistence', () => {
 
     expect(saved.state.isInvalidated).toBe(true);
     expect(other.state.isInvalidated).toBe(false);
+  });
+
+  it('saves Sets and Maps intact', () => {
+    const value = { hidden: new Set(['a', 'b']), records: new Map([['p1', [{ watered_at: 'x' }]]]), n: null };
+    expect(deserializeCache(serializeCache(value))).toEqual(value);
+  });
+
+  it('saves values set under the last-known prefix', () => {
+    const client = new QueryClient();
+    persistLastKnownValues(client);
+    client.setQueryData([LAST_KNOWN_KEY, 'care-streak', 'u1'], { days: 3 });
+    expect(shouldSave(client.getQueryCache().getAll()[0] as unknown as Query)).toBe(true);
   });
 });

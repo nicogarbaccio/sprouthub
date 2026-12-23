@@ -357,9 +357,15 @@ export function useBulkPatternAnalysis(plantIds: string[]) {
   // Stabilize plantIds to prevent infinite re-renders - create a stable string representation
   const plantIdsKey = useMemo(() => plantIds.join(','), [plantIds]);
 
+  // The list can change while an analysis runs (saved plants, then refreshed ones). Only the
+  // latest counts, or a slow older one would drop suggestions for plants it didn't know about
+  const latestRun = useRef(0);
+
   const analyzePlants = useCallback(async () => {
+    const run = ++latestRun.current;
     if (plantIds.length === 0) {
       setPlantsWithSuggestions([]);
+      setIsLoading(false);
       return;
     }
 
@@ -369,6 +375,7 @@ export function useBulkPatternAnalysis(plantIds: string[]) {
     try {
       // Three requests for all plants together, rather than three per plant
       const dataByPlant = await loadPatternData(plantIds);
+      if (run !== latestRun.current) return;
 
       const results = await Promise.allSettled(
         plantIds.map(async (plantId) => {
@@ -398,11 +405,12 @@ export function useBulkPatternAnalysis(plantIds: string[]) {
 
       setPlantsWithSuggestions(validResults);
     } catch (err) {
+      if (run !== latestRun.current) return;
       const errorMessage = err instanceof Error ? err.message : 'Failed to analyze plants';
       setError(errorMessage);
       hookLogger.error(HOOK_NAME, 'Bulk analysis error:', err);
     } finally {
-      setIsLoading(false);
+      if (run === latestRun.current) setIsLoading(false);
     }
   }, [plantIdsKey, plantIds]);
 

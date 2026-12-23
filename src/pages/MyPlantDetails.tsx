@@ -41,7 +41,8 @@ const MyPlantDetails = () => {
   const { user } = useAuth();
   const {
     plants,
-    loading,
+    loading: listLoading,
+    refreshing,
     overwateringByPlantId,
     waterPlant,
     postponeWatering,
@@ -78,6 +79,8 @@ const MyPlantDetails = () => {
     () => plants.find((p) => p.id === plantId),
     [plants, plantId],
   );
+  // The saved list may predate this plant, so don't call it missing until the refresh is in
+  const loading = listLoading || (!plant && refreshing);
   const overwatering = plant ? overwateringByPlantId[plant.id] : undefined;
 
   const { insights: pendingInsights, analysis, refreshAnalysis } = useWateringPatternAnalysis({

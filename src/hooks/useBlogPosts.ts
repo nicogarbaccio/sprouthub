@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
+import { PERSISTED_QUERY_GC_TIME } from '@/lib/queryPersistence';
 import { format } from 'date-fns';
 import type { BlogPost } from '@/types/blogTypes';
 import { pickRotatingPosts, type RotationCandidate } from '@/lib/articleRotation';
@@ -86,6 +87,8 @@ export function useGeneralBlogPosts(limit = 10) {
       return (data ?? []) as unknown as BlogPost[];
     },
     staleTime: 1000 * 60 * 60,
+    meta: { persist: true },
+    gcTime: PERSISTED_QUERY_GC_TIME,
   });
 }
 
@@ -206,6 +209,8 @@ export function useMyPlantsBlogPosts(plantNames: string[]) {
     },
     enabled: plantNames.length > 0,
     staleTime: 1000 * 60 * 60,
+    meta: { persist: true },
+    gcTime: PERSISTED_QUERY_GC_TIME,
   });
 }
 
@@ -399,5 +404,7 @@ export function useSeasonalBlogPosts(season: string | null) {
     },
     enabled: !!season,
     staleTime: 1000 * 60 * 60,
+    meta: { persist: true },
+    gcTime: PERSISTED_QUERY_GC_TIME,
   });
 }

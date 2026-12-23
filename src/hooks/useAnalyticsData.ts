@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useLastKnown } from '@/hooks/useLastKnown';
 import { supabase } from '@/integrations/supabase/client';
 import type { UserPlant } from '@/hooks/useUserPlants';
 import { useWateringPatternAnalysis } from '@/hooks/useWateringPatternAnalysis';
@@ -147,24 +148,38 @@ export interface SeasonalScheduleRow {
   user_plants?: { nickname: string; plant_type: string };
 }
 
+interface AnalyticsData {
+  enrichedPerformance: PlantPerformance[];
+  wateringRecords: Map<string, { watered_at: string }[]>;
+  moodSummaries: Map<string, MoodSummary>;
+  seasonalSchedules: SeasonalScheduleRow[];
+}
+
+const EMPTY_DATA: AnalyticsData = {
+  enrichedPerformance: [],
+  wateringRecords: new Map(),
+  moodSummaries: new Map(),
+  seasonalSchedules: [],
+};
+
 export function useAnalyticsData(plants: UserPlant[], userId?: string) {
   const { analyzeMultiplePlants } = useWateringPatternAnalysis();
   const { fetchPostponementsGrouped } = usePostponementData();
 
-  const [enrichedPerformance, setEnrichedPerformance] = useState<PlantPerformance[]>([]);
-  const [wateringRecords, setWateringRecords] = useState<Map<string, { watered_at: string }[]>>(new Map());
-  const [moodSummaries, setMoodSummaries] = useState<Map<string, MoodSummary>>(new Map());
-  const [seasonalSchedules, setSeasonalSchedules] = useState<SeasonalScheduleRow[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
+  // One state, so the page never shows new scores beside old records
+  const [lastKnown, saveLastKnown] = useLastKnown<AnalyticsData>('analytics', userId);
+  const [data, setData] = useState<AnalyticsData | undefined>(lastKnown);
+  // In an effect rather than after the request, so one that finishes after sign-out saves nothing
+  useEffect(() => {
+    if (data) saveLastKnown(data);
+  }, [data, saveLastKnown]);
   const [error, setError] = useState<string | null>(null);
 
   const enrich = useCallback(async () => {
     if (plants.length === 0) {
-      setEnrichedPerformance([]);
       return;
     }
 
-    setIsLoading(true);
     setError(null);
 
     try {
@@ -181,17 +196,16 @@ export function useAnalyticsData(plants: UserPlant[], userId?: string) {
           : Promise.resolve([]),
       ]);
 
-      setWateringRecords(wateringRecordsMap);
-      setMoodSummaries(moodMap);
-      setSeasonalSchedules(schedules as SeasonalScheduleRow[]);
-      setEnrichedPerformance(
-        mergePerformanceWithAnalysis(base, analysisMap, postponementMap, wateringRecordsMap, moodMap),
-      );
+      const next: AnalyticsData = {
+        enrichedPerformance: mergePerformanceWithAnalysis(base, analysisMap, postponementMap, wateringRecordsMap, moodMap),
+        wateringRecords: wateringRecordsMap,
+        moodSummaries: moodMap,
+        seasonalSchedules: schedules as SeasonalScheduleRow[],
+      };
+      setData(next);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load analytics data');
-      setEnrichedPerformance(calculatePlantPerformance(plants));
-    } finally {
-      setIsLoading(false);
+      setData(prev => prev ?? { ...EMPTY_DATA, enrichedPerformance: calculatePlantPerformance(plants) });
     }
   }, [plants, userId, analyzeMultiplePlants, fetchPostponementsGrouped]);
 
@@ -199,5 +213,10 @@ export function useAnalyticsData(plants: UserPlant[], userId?: string) {
     enrich();
   }, [enrich]);
 
-  return { enrichedPerformance, wateringRecords, moodSummaries, seasonalSchedules, isLoading, error };
+  return {
+    ...(plants.length > 0 && data ? data : EMPTY_DATA),
+    // Only until there's something to show: refreshes keep the current numbers on screen
+    isLoading: plants.length > 0 && !data,
+    error,
+  };
 }

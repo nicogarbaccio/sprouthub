@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { supabase } from '@/integrations/supabase/client';
 import { wateringPatternAnalyzer } from '@/utils/watering/patternAnalyzer';
 import { useBulkPatternAnalysis } from '../useWateringPatternAnalysis';
@@ -78,5 +78,30 @@ describe('useBulkPatternAnalysis', () => {
     expect(byPlant.b.scheduleChangedAt?.toISOString()).toBe(scheduleChange);
     expect(byPlant.b.previousScheduleDays).toBe(7);
     expect(byPlant.c.lastScheduleReviewAt?.toISOString()).toBe(reviewed);
+  });
+
+  it('ignores the analysis of an older plant list that finishes after the current one', async () => {
+    // Home analyzes the saved plant list, then again once the list is refreshed
+    const finish: Record<string, () => void> = {};
+    vi.mocked(supabase.rpc).mockImplementation(((_fn: string, args: { p_plant_ids: string[] }) =>
+      new Promise((resolve) => {
+        finish[args.p_plant_ids.join()] = () => resolve({ data: [], error: null });
+      })) as never);
+    vi.mocked(supabase.from).mockImplementation(((table: string) =>
+      chain({
+        data: table === 'user_plants' ? ['old', 'new'].map((id) => ({ id, suggested_watering_days: 7 })) : [],
+        error: null,
+      })) as never);
+    vi.spyOn(wateringPatternAnalyzer, 'generateInsights').mockReturnValue([{ actionable: true, severity: 'low' }] as never);
+
+    const { result, rerender } = renderHook(({ ids }) => useBulkPatternAnalysis(ids), {
+      initialProps: { ids: ['old'] },
+    });
+    rerender({ ids: ['old', 'new'] });
+    await act(async () => finish['old,new']());
+    await act(async () => finish['old']());
+
+    expect(result.current.plantsWithSuggestions.map((p) => p.plantId)).toEqual(['old', 'new']);
+    expect(result.current.isLoading).toBe(false);
   });
 });

@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, useMemo, useCallback } from "react";
 import { User, Session, AuthError } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
+import { getStoredUser } from "@/integrations/supabase/storedSession";
 import {
   validatePassword,
   PasswordValidationResult,
@@ -53,9 +54,11 @@ export const useAuth = () => {
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
-  const [user, setUser] = useState<User | null>(null);
+  // Start from the session saved on this device so a returning user's first frame is their page,
+  // not a blank one. getSession() below confirms it, or signs them out if it's no longer valid.
+  const [user, setUser] = useState<User | null>(getStoredUser);
   const [session, setSession] = useState<Session | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !user);
   const queryClient = useQueryClient();
 
   // Drop everything fetched for the signed-out user, in memory and the copy saved for the

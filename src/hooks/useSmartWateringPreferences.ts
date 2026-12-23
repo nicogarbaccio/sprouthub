@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/integrations/supabase/client';
+import { useLastKnown } from '@/hooks/useLastKnown';
 import { useToast } from '@/hooks/use-toast';
 import { UserWateringPreferences } from '@/types/smartWateringTypes';
 import { WateringFactors } from '@/utils/watering/smartSchedule';
@@ -11,11 +12,18 @@ const HOOK_NAME = 'useSmartWateringPreferences';
 export const useSmartWateringPreferences = () => {
   const { user } = useAuth();
   const { toast } = useToast();
-  const [preferences, setPreferences] = useState<UserWateringPreferences | null>(null);
+  // null means the user is known to have none saved
+  const [lastKnown, saveLastKnown] = useLastKnown<UserWateringPreferences | null>('watering-preferences', user?.id);
+  const [preferences, setPreferences] = useState<UserWateringPreferences | null>(lastKnown ?? null);
   const [isLoading, setIsLoading] = useState(false);
-  const [hasPreferences, setHasPreferences] = useState(false);
+  const [hasPreferences, setHasPreferences] = useState(!!lastKnown);
   /** False until the first load for this user finishes (isLoading starts false, so can't say this) */
   const [hasLoaded, setHasLoaded] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+
+  useEffect(() => {
+    if (hasLoaded && !loadFailed) saveLastKnown(preferences);
+  }, [hasLoaded, loadFailed, preferences, saveLastKnown]);
 
   // Ref to stabilize loadPreferences callback for event listener
   const loadPreferencesRef = useRef<() => Promise<void>>();
@@ -41,6 +49,7 @@ export const useSmartWateringPreferences = () => {
         throw error;
       }
 
+      setLoadFailed(false);
       if (data) {
         // Convert database format to our UserWateringPreferences format
         // Cast to any because Supabase types may not include all columns yet
@@ -68,9 +77,9 @@ export const useSmartWateringPreferences = () => {
         setHasPreferences(false);
       }
     } catch (error) {
+      // Keep whatever is showing: a failed request doesn't mean the preferences are gone
       hookLogger.error(HOOK_NAME, 'Error loading watering preferences:', error);
-      setPreferences(null);
-      setHasPreferences(false);
+      setLoadFailed(true);
     } finally {
       setIsLoading(false);
       setHasLoaded(true);
@@ -267,6 +276,8 @@ export const useSmartWateringPreferences = () => {
     preferences,
     isLoading,
     hasLoaded,
+    /** `preferences` is meaningful: loaded, or remembered from the last visit */
+    isKnown: hasLoaded || lastKnown !== undefined,
     hasPreferences,
     loadPreferences,
     savePreferences,

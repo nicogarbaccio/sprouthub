@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import LandingPage from "@/components/landing/LandingPage";
 import Dashboard from "@/components/Dashboard";
 
@@ -41,26 +41,6 @@ const MarketingContentSkeleton = () => {
 const Index = () => {
   const { user, loading: authLoading } = useAuth();
   const { showDebugPanel } = usePWADebug();
-  const [hasSession, setHasSession] = useState(false);
-
-  useEffect(() => {
-    // Check for Supabase session in localStorage to show correct skeleton
-    // The key format is usually `sb-${projectId}-auth-token`
-    const checkSession = () => {
-      try {
-        for (let i = 0; i < localStorage.length; i++) {
-          const key = localStorage.key(i);
-          if (key?.startsWith('sb-') && key?.endsWith('-auth-token')) {
-            setHasSession(true);
-            return;
-          }
-        }
-      } catch (e) {
-        // Ignore localStorage errors
-      }
-    };
-    checkSession();
-  }, []);
 
   // Signed out: the landing page needs no data, so the launch splash can go now
   useEffect(() => {
@@ -74,16 +54,14 @@ const Index = () => {
         <PWADebugPanel className="fixed top-20 right-4 w-80 z-40" />
       )}
 
-      {user || (authLoading && hasSession) ? (
-        // Dashboard view — rendered as soon as we know a session exists so that
-        // Dashboard's own LoadingTransition manages a single, continuous
-        // skeleton→content crossfade (no unmount/remount flicker between
-        // Index's skeleton and Dashboard's skeleton).
+      {user ? (
+        // A saved session is known from the first render (see AuthContext), so a returning
+        // user goes straight here; Dashboard's LoadingTransition handles its own skeleton.
         <ErrorBoundary>
           <Dashboard />
         </ErrorBoundary>
       ) : authLoading ? (
-        // No session detected — show marketing skeleton while auth resolves
+        // No saved session — show marketing skeleton while auth resolves
         <DelayedSkeleton>
           <MarketingContentSkeleton />
         </DelayedSkeleton>

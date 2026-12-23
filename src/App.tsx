@@ -1,8 +1,8 @@
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, useIsRestoring } from "@tanstack/react-query";
 import { PersistQueryClientProvider } from "@tanstack/react-query-persist-client";
-import { persistOptions, markRestoredQueriesStale } from "@/lib/queryPersistence";
+import { persistOptions, persistLastKnownValues, markRestoredQueriesStale } from "@/lib/queryPersistence";
 import { BrowserRouter, Routes, Route, useNavigate, useLocation } from "react-router-dom";
 import { AuthProvider } from "@/contexts/AuthContext";
 import { ProfileDataProvider } from "@/contexts/ProfileDataContext";
@@ -81,6 +81,8 @@ const queryClient = new QueryClient({
     },
   },
 });
+
+persistLastKnownValues(queryClient);
 
 // Download every page's code once the app is idle, so the first visit to a page
 // doesn't have to wait on the network (most noticeable right after a cache clear)
@@ -183,6 +185,13 @@ const AppRoutes = () => {
 };
 
 /**
+ * Holds the first render until the saved snapshot is in the cache. That takes a few milliseconds
+ * (it's in localStorage), and rendering earlier would draw every page empty and then full.
+ */
+const AfterRestore = ({ children }: { children: React.ReactNode }) =>
+  useIsRestoring() ? null : <>{children}</>;
+
+/**
  * Combines all app-level context providers in a single component
  * Reduces nesting complexity and improves readability.
  * The query provider restores the plant lists saved last session, so the dashboard
@@ -194,6 +203,7 @@ const AppProviders: React.FC<{ children: React.ReactNode }> = ({ children }) => 
     persistOptions={persistOptions}
     onSuccess={() => markRestoredQueriesStale(queryClient)}
   >
+    <AfterRestore>
     <ThemeProvider defaultTheme="system" storageKey="sprouthub-ui-theme">
       <TooltipProvider>
         <Toaster />
@@ -212,6 +222,7 @@ const AppProviders: React.FC<{ children: React.ReactNode }> = ({ children }) => 
         </BrowserRouter>
       </TooltipProvider>
     </ThemeProvider>
+    </AfterRestore>
   </PersistQueryClientProvider>
 );
 

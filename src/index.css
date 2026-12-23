@@ -174,10 +174,33 @@
   }
 }
 
+@keyframes reveal {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+  to {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+}
+
 /* Animation utility classes */
 @layer utilities {
   .animate-fade-in {
     animation: fadeIn 0.5s ease-out;
+  }
+
+  /* Opens from zero height, so something arriving late eases the content below it down */
+  .animate-reveal {
+    display: grid;
+    animation: reveal 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  .animate-reveal > * {
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
   }
 
   .animate-slide-up {
@@ -192,6 +215,7 @@
   /* Respect motion preferences for accessibility */
   @media (prefers-reduced-motion: reduce) {
     .animate-fade-in,
+    .animate-reveal,
     .animate-slide-up,
     .animate-scale-in {
       animation: none;

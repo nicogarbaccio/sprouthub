@@ -72,7 +72,8 @@ const HouseholdManagement = () => {
   const { user } = useAuth();
   const {
     households,
-    loading,
+    loading: listLoading,
+    refreshing,
     inviteToHousehold,
     leaveHousehold,
     removeMember,
@@ -103,6 +104,8 @@ const HouseholdManagement = () => {
 
   // Find the current household
   const household = households.find((h) => h.id === householdId);
+  // The saved list may predate this household, so don't call it missing until the refresh is in
+  const loading = listLoading || (!household && refreshing);
 
   // Filter plants for this specific household
   const householdPlants = plants.filter(

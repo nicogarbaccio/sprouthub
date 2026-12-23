@@ -24,26 +24,16 @@ interface PasswordData {
 
 export const useProfile = () => {
  const { user, loading: authLoading, signOut } = useAuth();
- const { updateProfileData } = useProfileData();
+ const { profileData: savedProfile, updateProfileData } = useProfileData();
+ // The name shown across the app is already known, so the form can start filled in
+ const [initialProfile] = useState<ProfileData>(() => ({ ...savedProfile, email: savedProfile.email || user?.email || "" }));
  const navigate = useNavigate();
  const { toast } = useToast();
  
- const [profileData, setProfileData] = useState<ProfileData>({
- first_name: "",
- last_name: "",
- username: "",
- email: "",
- avatar_url: "",
- });
+ const [profileData, setProfileData] = useState<ProfileData>(initialProfile);
 
  // Track original profile data for change detection
- const [originalProfileData, setOriginalProfileData] = useState<ProfileData>({
- first_name: "",
- last_name: "",
- username: "",
- email: "",
- avatar_url: "",
- });
+ const [originalProfileData, setOriginalProfileData] = useState<ProfileData>(initialProfile);
  
  const [passwordData, setPasswordData] = useState<PasswordData>({
  currentPassword: "",
@@ -52,7 +42,7 @@ export const useProfile = () => {
  });
  
  const [isLoading, setIsLoading] = useState(false);
- const [isLoadingProfile, setIsLoadingProfile] = useState(true);
+ const [isLoadingProfile, setIsLoadingProfile] = useState(!initialProfile.username);
 
  useEffect(() => {
  // Don't make auth decisions while auth is still loading
@@ -92,7 +82,14 @@ export const useProfile = () => {
   avatar_url: data.avatar_url || "",
   };
 
-  setProfileData(fetchedProfileData);
+  // Keep anything typed while this was loading
+  setProfileData((prev) => {
+   const next = { ...fetchedProfileData };
+   for (const field of Object.keys(next) as (keyof ProfileData)[]) {
+   if (prev[field] !== initialProfile[field]) next[field] = prev[field] ?? "";
+   }
+   return next;
+  });
   setOriginalProfileData(fetchedProfileData);
  } catch (error) {
   hookLogger.error(HOOK_NAME, "Error fetching profile:", error);

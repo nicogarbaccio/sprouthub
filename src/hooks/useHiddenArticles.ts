@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { supabase } from '@/integrations/supabase/client';
+import { PERSISTED_QUERY_GC_TIME } from '@/lib/queryPersistence';
 import { useAuth } from '@/contexts/AuthContext';
 import { toast } from 'sonner';
 
@@ -23,6 +24,8 @@ export function useHiddenArticleIds() {
     },
     enabled: !!user,
     staleTime: 1000 * 60 * 60,
+    meta: { persist: true },
+    gcTime: PERSISTED_QUERY_GC_TIME,
   });
 }
 

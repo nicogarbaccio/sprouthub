@@ -35,6 +35,8 @@ export function useWeatherLocation({
   const query = manualLocation?.trim() || null;
   const device = useLocation();
   const [manual, setManual] = useState<LocationData | null>(() => loadManualLocation(query));
+  // The manual location that couldn't be looked up, if the last attempt failed
+  const [failedQuery, setFailedQuery] = useState<string | null>(null);
   const { location: deviceLocation, requestLocation, refreshLocationIfPermitted } = device;
   const hasDeviceLocation = !!deviceLocation;
 
@@ -50,6 +52,7 @@ export function useWeatherLocation({
     }
 
     let cancelled = false;
+    setFailedQuery(null);
     weatherService
       .getLocationFromInput(query)
       .then((location) => {
@@ -58,6 +61,7 @@ export function useWeatherLocation({
       })
       .catch((error) => {
         hookLogger.warn(HOOK_NAME, 'Could not look up manual location', { error });
+        if (!cancelled) setFailedQuery(query);
       });
     return () => {
       cancelled = true;
@@ -75,8 +79,15 @@ export function useWeatherLocation({
     void refreshLocationIfPermitted(DEVICE_LOCATION_REFRESH_MS);
   }, [enabled, query, hasDeviceLocation, canPrompt, requestLocation, refreshLocationIfPermitted]);
 
+  const location = enabled ? (query ? manual : deviceLocation) : null;
+  // A device location is still on its way unless the request failed or won't be made at all
+  const deviceUnavailable =
+    !!device.error || (!device.isLoading && (!canPrompt || isDeviceLocationDenied()));
+
   return {
-    location: enabled ? (query ? manual : deviceLocation) : null,
+    location,
+    /** Weather is on but there's no location and none is coming, so the user has to set one */
+    isUnavailable: enabled && !location && (query ? failedQuery === query : deviceUnavailable),
     error: query ? null : device.error,
   };
 }

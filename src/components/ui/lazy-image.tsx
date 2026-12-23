@@ -13,6 +13,9 @@ interface LazyImageProps extends React.ImgHTMLAttributes<HTMLImageElement> {
   eager?: boolean; // Skip lazy loading
 }
 
+/** Loads faster than this are treated as already cached */
+const INSTANT_LOAD_MS = 150;
+
 /**
  * LazyImage component with blur placeholder
  * Provides smooth loading experience with blur-up effect
@@ -32,7 +35,10 @@ export function LazyImage({
   const [isLoaded, setIsLoaded] = useState(false);
   const [isInView, setIsInView] = useState(eager);
   const [hasError, setHasError] = useState(false);
-  const imgRef = useRef<HTMLImageElement>(null);
+  // An image that loads almost at once (from cache) appears directly; fading it in would make
+  // every page visit flash its placeholders
+  const [skipFade, setSkipFade] = useState(false);
+  const requestedAt = useRef(0);
   const containerRef = useRef<HTMLDivElement>(null);
 
   // Intersection Observer for lazy loading
@@ -62,7 +68,12 @@ export function LazyImage({
     };
   }, [eager, isInView]);
 
+  useEffect(() => {
+    if (isInView) requestedAt.current = performance.now();
+  }, [isInView]);
+
   const handleLoad = () => {
+    setSkipFade(performance.now() - requestedAt.current < INSTANT_LOAD_MS);
     setIsLoaded(true);
     onLoad?.();
   };
@@ -113,13 +124,13 @@ export function LazyImage({
       {/* Actual image */}
       {isInView && (
         <img
-          ref={imgRef}
           src={src}
           alt={alt}
           onLoad={handleLoad}
           onError={handleError}
           className={cn(
-            'w-full h-full object-cover transition-opacity duration-500',
+            'w-full h-full object-cover',
+            !skipFade && 'transition-opacity duration-500',
             isLoaded ? 'opacity-100' : 'opacity-0',
             className
           )}

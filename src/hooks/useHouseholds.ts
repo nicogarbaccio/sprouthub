@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
+import { PERSISTED_QUERY_GC_TIME } from '@/lib/queryPersistence';
 import { useAuth } from '@/contexts/AuthContext';
 import type { Tables } from '@/integrations/supabase/types';
 import { useUserHouseholdMemberships } from '@/hooks/useUserHouseholdMemberships';
@@ -36,6 +37,7 @@ export const useHouseholds = () => {
   const {
     data: households = [],
     isLoading: householdsLoading,
+    isFetching: householdsRefreshing,
     error: householdsError,
     refetch: refetchHouseholds,
   } = useQuery({
@@ -108,6 +110,8 @@ export const useHouseholds = () => {
       }
     },
     enabled: !!user,
+    meta: { persist: true },
+    gcTime: PERSISTED_QUERY_GC_TIME,
   });
 
   // React Query for invitations
@@ -147,6 +151,8 @@ export const useHouseholds = () => {
       }
     },
     enabled: !!user,
+    meta: { persist: true },
+    gcTime: PERSISTED_QUERY_GC_TIME,
   });
 
   // Wrappers matching the old interface for useHouseholdActions
@@ -170,6 +176,8 @@ export const useHouseholds = () => {
     households,
     invitations,
     loading: householdsLoading,
+    /** Also true while a list already on screen is being brought up to date */
+    refreshing: householdsRefreshing,
     error: householdsError ? String(householdsError) : null,
     fetchHouseholds,
     fetchInvitations,

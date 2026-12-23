@@ -47,6 +47,13 @@ import { openNotificationCenter } from "@/utils/appEvents";
 import { markAppReady } from "@/components/SplashScreen";
 import { getPlantFertilizationStatus } from "@/utils/plants/fertilizationAdvice";
 
+/** Banners depend on requests that finish after the page is up, so they ease in rather than pop */
+const LateBanner = ({ children }: { children: React.ReactNode }) => (
+  <div className="animate-reveal">
+    <div>{children}</div>
+  </div>
+);
+
 const Dashboard = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const {
@@ -60,7 +67,7 @@ const Dashboard = () => {
     setWateringPause,
   } = useUserPlants();
   const { profileData } = useProfileData();
-  const { preferences, hasPreferences: hasLoadedPreferences, loadPreferences } = useSmartWateringPreferences();
+  const { preferences, isKnown: hasLoadedPreferences, loadPreferences } = useSmartWateringPreferences();
   // The one place weather may ask for the device's location, and only while none is saved
   const location = useWeatherLocation({
     enabled: !!preferences?.use_weather_data,
@@ -613,6 +620,7 @@ const Dashboard = () => {
             weather={{
               enabled: !!preferences?.use_weather_data,
               preferencesLoaded: hasLoadedPreferences,
+              locationUnavailable: location.isUnavailable,
               data: weather.weatherData ?? null,
               unit: preferences?.temperature_unit || "F",
               isLoading: weather.isLoading,
@@ -651,7 +659,7 @@ const Dashboard = () => {
         <div className="mt-6 empty:hidden">
         {/* Weather-based Seasonal Review Banner (requires weather enabled) */}
         {shouldShowReview && pendingTransition && suggestions.length > 0 && (
-          <CascadingContainer delay={50}>
+          <LateBanner>
             <div data-testid="seasonal-review-banner">
               <SeasonalReviewBanner
                 transition={pendingTransition}
@@ -661,7 +669,7 @@ const Dashboard = () => {
                 onSnooze={snoozeReview}
               />
             </div>
-          </CascadingContainer>
+          </LateBanner>
         )}
 
         {/* Calendar-based Seasonal Notification (works without weather) */}
@@ -669,7 +677,7 @@ const Dashboard = () => {
           calendarSeasonChange &&
           calendarPlantSuggestions.length > 0 &&
           !shouldShowReview && (
-            <CascadingContainer delay={50}>
+            <LateBanner>
               <div data-testid="calendar-seasonal-banner">
                 <CalendarSeasonalBanner
                   upcomingChange={calendarSeasonChange}
@@ -679,12 +687,12 @@ const Dashboard = () => {
                   onSnooze={snoozeCalendarNotification}
                 />
               </div>
-            </CascadingContainer>
+            </LateBanner>
           )}
 
         {/* Spring Fertilization Reminder Banner */}
         {shouldShowFertilizationBanner && (
-          <CascadingContainer delay={75}>
+          <LateBanner>
             <FertilizationBanner
               plantCount={unfertilizedCount}
               plants={unfertilizedPlants}
@@ -692,23 +700,23 @@ const Dashboard = () => {
               onDismiss={dismissFertilizationBanner}
               onSnooze={snoozeFertilizationBanner}
             />
-          </CascadingContainer>
+          </LateBanner>
         )}
 
         {/* Rest Period Banner */}
         {restSuggestions.length > 0 && (
-          <CascadingContainer delay={85}>
+          <LateBanner>
             <RestPeriodBanner
               suggestions={restSuggestions}
               onPause={setWateringPause}
               onKeepReminders={keepReminders}
             />
-          </CascadingContainer>
+          </LateBanner>
         )}
 
         {/* Smart Suggestions Banner */}
         {shouldShowSmartSuggestionsBanner && (
-          <CascadingContainer delay={100}>
+          <LateBanner>
             <div data-testid="smart-suggestions-banner">
               <SmartSuggestionsBanner
                 plantsWithSuggestions={activePlantsWithSuggestions.map(
@@ -735,12 +743,12 @@ const Dashboard = () => {
                 onSnooze={handleSnoozeSuggestions}
               />
             </div>
-          </CascadingContainer>
+          </LateBanner>
         )}
 
         {/* Rain Delay Notification - Show when outdoor plants can skip watering */}
         {outdoorPlantsWithRainDelay.length > 0 && weather.weatherData && (
-          <CascadingContainer delay={275}>
+          <LateBanner>
             <div data-testid="rain-delay-notification" className="mb-6">
               <div className="rounded-card bg-sprout-water text-sprout-dark p-5">
                 <div className="flex items-start gap-3">
@@ -810,7 +818,7 @@ const Dashboard = () => {
                 </div>
               </div>
             </div>
-          </CascadingContainer>
+          </LateBanner>
         )}
         </div>
 

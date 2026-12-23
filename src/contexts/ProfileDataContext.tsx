@@ -40,6 +40,8 @@ function setCachedProfile(data: ProfileData) {
    first_name: data.first_name,
    last_name: data.last_name,
    username: data.username,
+   email: data.email,
+   avatar_url: data.avatar_url,
   }));
  } catch { /* ignore quota errors */ }
 }
@@ -66,7 +68,7 @@ export const useProfileData = () => {
 export const ProfileDataProvider: React.FC<{ children: React.ReactNode }> = ({
  children,
 }) => {
- const { user } = useAuth();
+ const { user, loading: authLoading } = useAuth();
  const [profileData, setProfileData] = useState<ProfileData>(getCachedProfile);
  const [isLoading, setIsLoading] = useState(false);
  const [hasInitialized, setHasInitialized] = useState(false);
@@ -137,7 +139,9 @@ export const ProfileDataProvider: React.FC<{ children: React.ReactNode }> = ({
  useEffect(() => {
  if (user?.id && !hasInitialized) {
   fetchProfileData();
- } else if (!user) {
+ } else if (!user && !authLoading) {
+  // Signed out for certain. While auth is still loading, keep the saved name on screen.
+  try { localStorage.removeItem(PROFILE_CACHE_KEY); } catch { /* ignore */ }
   setProfileData({
   first_name: "",
   last_name: "",
@@ -147,7 +151,7 @@ export const ProfileDataProvider: React.FC<{ children: React.ReactNode }> = ({
   });
   setHasInitialized(false);
  }
- }, [user?.id, hasInitialized, fetchProfileData]);
+ }, [user, authLoading, hasInitialized, fetchProfileData]);
 
  const value: ProfileDataContextType = {
  profileData,

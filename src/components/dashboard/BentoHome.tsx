@@ -103,6 +103,8 @@ export interface HomeWeather {
   enabled: boolean;
   /** Preferences have loaded, so `enabled` is trustworthy */
   preferencesLoaded: boolean;
+  /** Weather is on but there's no location to check it for */
+  locationUnavailable: boolean;
   data: WeatherData | null;
   unit: "F" | "C";
   isLoading: boolean;
@@ -192,10 +194,25 @@ function WeatherTile({ weather }: { weather: HomeWeather }) {
   const base =
     "col-span-2 md:row-span-2 rounded-tile bg-sprout-cream text-sprout-dark p-5 md:p-[26px] relative overflow-hidden min-h-[196px] flex flex-col";
 
-  // Weather turned off: invite the user to switch it on instead of leaving a hole
-  if (weather.preferencesLoaded && !weather.enabled) {
+  // Weather can't show without the user's help: say what's needed instead of leaving a hole
+  const prompt =
+    weather.preferencesLoaded && !weather.enabled
+      ? {
+          testId: "enable-weather-prompt",
+          body: "Turn on weather to get rain delays, seasonal schedule tweaks, and a daily care mood.",
+          action: "Turn on weather",
+        }
+      : !weather.data && weather.locationUnavailable
+        ? {
+            testId: "set-location-prompt",
+            body: "We couldn't get your location. Set it to see your local weather and rain delays.",
+            action: "Set your location",
+          }
+        : null;
+
+  if (prompt) {
     return (
-      <div className={base} data-testid="enable-weather-prompt">
+      <div className={base} data-testid={prompt.testId}>
         <Blob />
         <div className="relative flex items-start justify-between gap-4">
           <div className="font-display text-[26px] md:text-[32px] font-bold leading-none tracking-[-0.04em]">
@@ -205,13 +222,13 @@ function WeatherTile({ weather }: { weather: HomeWeather }) {
         </div>
         <div className="flex-1" />
         <p className="relative text-[15px] md:text-base font-medium mt-4 max-w-[34ch]">
-          Turn on weather to get rain delays, seasonal schedule tweaks, and a daily care mood.
+          {prompt.body}
         </p>
         <Link
           to="/settings?tab=weather"
           className="relative self-start mt-3.5 text-xs md:text-[13px] font-bold px-3 py-2 rounded-full bg-sprout-dark text-sprout-cream"
         >
-          Turn on weather
+          {prompt.action}
         </Link>
       </div>
     );
@@ -308,40 +325,53 @@ function StreakTile({ streak, hasPlants }: { streak: HomeStreak; hasPlants: bool
   const rate = streak.onTimeRate ?? 0;
   const [shown, setShown] = useState(false);
   const [count, setCount] = useState(0);
+  const countRef = useRef(0);
   const timers = useRef<{ interval?: ReturnType<typeof setInterval>; timeout?: ReturnType<typeof setTimeout> }>({});
 
-  const play = () => {
-    clearInterval(timers.current.interval);
-    clearTimeout(timers.current.timeout);
-    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    if (reduceMotion) {
-      setShown(true);
-      setCount(streak.days);
-      return;
-    }
-    setShown(false);
-    setCount(0);
-    timers.current.timeout = setTimeout(() => {
-      setShown(true);
-      // Count up in about 14 ticks whatever the size of the streak
-      const step = Math.max(1, Math.ceil(streak.days / 14));
-      let n = 0;
-      timers.current.interval = setInterval(() => {
-        n = Math.min(streak.days, n + step);
-        setCount(n);
-        if (n >= streak.days) clearInterval(timers.current.interval);
-      }, 90);
-    }, 250);
+  const showCount = (n: number) => {
+    countRef.current = n;
+    setCount(n);
   };
 
-  // Replay whenever the numbers change (e.g. once the records load)
+  const stopTimers = () => {
+    clearInterval(timers.current.interval);
+    clearTimeout(timers.current.timeout);
+  };
+
+  /** Moves the ring and number from wherever they are now to the current streak */
+  const animateToCurrent = () => {
+    stopTimers();
+    setShown(true);
+    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (reduceMotion || countRef.current >= streak.days) {
+      showCount(streak.days);
+      return;
+    }
+    // Count up in about 14 ticks whatever the distance
+    const step = Math.max(1, Math.ceil((streak.days - countRef.current) / 14));
+    timers.current.interval = setInterval(() => {
+      const n = Math.min(streak.days, countRef.current + step);
+      showCount(n);
+      if (n >= streak.days) clearInterval(timers.current.interval);
+    }, 90);
+  };
+
+  /** Tapping the tile empties it and plays the whole animation again */
+  const replay = () => {
+    stopTimers();
+    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (!reduceMotion) {
+      setShown(false);
+      showCount(0);
+    }
+    timers.current.timeout = setTimeout(animateToCurrent, reduceMotion ? 0 : 250);
+  };
+
+  // Follow the numbers when they change. Never restart from zero here: every watering shifts
+  // the on-time rate, and the streak would look lost for a moment.
   useEffect(() => {
-    play();
-    const t = timers.current;
-    return () => {
-      clearInterval(t.interval);
-      clearTimeout(t.timeout);
-    };
+    animateToCurrent();
+    return stopTimers;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [streak.days, rate]);
 
@@ -350,7 +380,7 @@ function StreakTile({ streak, hasPlants }: { streak: HomeStreak; hasPlants: bool
   return (
     <button
       type="button"
-      onClick={play}
+      onClick={replay}
       className="md:row-span-2 rounded-tile bg-sprout-primary text-sprout-cream p-4 md:p-5 flex flex-col items-center justify-center gap-2 md:gap-3.5 min-h-[190px] text-center"
       aria-label={`Care streak: ${streak.days} days, ${percent}% on time. Replay animation`}
       data-testid="care-streak-tile"

@@ -1,5 +1,7 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
+import { useAuth } from '@/contexts/AuthContext';
+import { useLastKnown } from '@/hooks/useLastKnown';
 import { computeCareStreak, type StreakPlant, type StreakRecord } from '@/utils/watering/careStreak';
 
 interface CareStreakResult {
@@ -52,12 +54,24 @@ async function fetchRecords(plantIds: string[], since: Date): Promise<StreakReco
  * snapshot. See `computeCareStreak` for what counts as on time.
  */
 export const useCareStreak = () => {
-  const [streakResult, setStreakResult] = useState<CareStreakResult>(EMPTY_RESULT);
+  const { user } = useAuth();
+  const [lastKnown, saveLastKnown] = useLastKnown<CareStreakResult>('care-streak', user?.id);
+  const [streakResult, setStreakResult] = useState<CareStreakResult>(lastKnown ?? EMPTY_RESULT);
   const [isChecking, setIsChecking] = useState(false);
 
+  useEffect(() => {
+    if (streakResult !== EMPTY_RESULT) saveLastKnown(streakResult);
+  }, [streakResult, saveLastKnown]);
+
+  // Watering triggers overlapping checks (optimistic update, then refetch); only the latest counts
+  const latestCheck = useRef(0);
+
   const checkStreak = useCallback(async (plants: StreakPlant[]): Promise<void> => {
+    const check = ++latestCheck.current;
+
     if (plants.length === 0) {
       setStreakResult(EMPTY_RESULT);
+      setIsChecking(false);
       return;
     }
 
@@ -74,15 +88,17 @@ export const useCareStreak = () => {
         new Date(now - STREAK_WINDOW_DAYS * DAY_MS)
       );
 
+      if (check !== latestCheck.current) return;
+
       setStreakResult({
         ...computeCareStreak(plants, records, now, now - lookbackDays * DAY_MS),
         lookbackDays,
       });
     } catch (error) {
+      // Keep the last known streak; a failed recheck doesn't mean it was lost
       console.error('useCareStreak: Failed to check streak', error);
-      setStreakResult(EMPTY_RESULT);
     } finally {
-      setIsChecking(false);
+      if (check === latestCheck.current) setIsChecking(false);
     }
   }, []);
 

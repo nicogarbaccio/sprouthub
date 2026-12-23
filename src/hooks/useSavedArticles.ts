@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
+import { PERSISTED_QUERY_GC_TIME } from '@/lib/queryPersistence';
 import { useAuth } from '@/contexts/AuthContext';
 import { toast } from 'sonner';
 import type { BlogPost } from '@/types/blogTypes';
@@ -25,6 +26,8 @@ export function useSavedArticleIds() {
     },
     enabled: !!user,
     staleTime: 1000 * 60 * 60, // 1 hour
+    meta: { persist: true },
+    gcTime: PERSISTED_QUERY_GC_TIME,
   });
 }
 
@@ -100,6 +103,8 @@ export function useSavedArticles() {
     },
     enabled: !!user,
     staleTime: 1000 * 60 * 60,
+    meta: { persist: true },
+    gcTime: PERSISTED_QUERY_GC_TIME,
   });
 }
 
