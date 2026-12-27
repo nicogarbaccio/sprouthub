@@ -6,7 +6,9 @@
  *   - the last watering + the plant's schedule, or
  *   - a postponed due date the user set during that cycle ("Push to tomorrow"),
  * plus a grace period of 10% of the schedule (minimum 1 day). Postponing is a deliberate
- * choice, so it moves the deadline instead of counting against the user.
+ * choice, so it moves the deadline instead of counting against the user. It has to be made
+ * before the deadline passes, though: postponing a plant that was already missed, for any
+ * reason, sets its next due date but doesn't undo the miss.
  *
  * The streak counts calendar days, not waterings: a day when nothing is due still counts,
  * because leaving a plant alone until it needs water is the right care.
@@ -67,7 +69,8 @@ interface StreakPostponement {
  * Deadline for the watering that follows `lastWatered`: the scheduled date, or the latest
  * postponed date among postponements made after `lastWatered` and before `before` (so one made
  * in the *next* cycle can't excuse this one, and one made in this cycle that outlived an early
- * watering can't excuse the next), plus grace.
+ * watering can't excuse the next), plus grace. Each one only counts if the deadline in force
+ * when it was made hadn't passed yet, so `postponements` must be in the order they were made.
  */
 function deadlineAfter(
   lastWatered: number,
@@ -75,11 +78,14 @@ function deadlineAfter(
   postponements: StreakPostponement[],
   before: number
 ): number {
-  let due = lastWatered + scheduleDays * DAY_MS;
+  const grace = gracePeriodDays(scheduleDays) * DAY_MS;
+  let deadline = lastWatered + scheduleDays * DAY_MS + grace;
   for (const { madeAt, target } of postponements) {
-    if (madeAt > lastWatered && madeAt <= before && target > due) due = target;
+    if (madeAt > lastWatered && madeAt <= before && madeAt <= deadline) {
+      deadline = Math.max(deadline, target + grace);
+    }
   }
-  return due + gracePeriodDays(scheduleDays) * DAY_MS;
+  return deadline;
 }
 
 /**
@@ -113,7 +119,8 @@ export function computeCareStreak(
       .map((r) => {
         const target = new Date(r.watered_at).getTime();
         return { target, madeAt: r.created_at ? new Date(r.created_at).getTime() : target };
-      });
+      })
+      .sort((a, b) => a.madeAt - b.madeAt);
 
     // No history means no schedule to judge against; brand-new plants don't count against you
     if (waterings.length === 0) continue;
