@@ -70,9 +70,9 @@ test.describe.serial('Hidden Articles', () => {
     // "Article restored" toast should appear
     await expect(getToast(page, 'Article restored')).toBeVisible({ timeout: 10000 });
 
-    // The article should be back on the page
+    // The article should be back on the page (it can be listed in more than one section)
     await expect(
-      page.getByTestId('blog-post-card').filter({ hasText: articleTitle! })
+      page.getByTestId('blog-post-card').filter({ hasText: articleTitle! }).first()
     ).toBeVisible({ timeout: 10000 });
   });
 

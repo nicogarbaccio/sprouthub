@@ -4,6 +4,7 @@ import {
   clearFertilizationDismissals,
   resetFertilizationDates,
 } from './helpers';
+import { SEED_PLANTS } from './fixtures';
 
 const TEST_EMAIL = process.env.TEST_USER_EMAIL!;
 
@@ -109,22 +110,25 @@ test.describe.serial('Fertilization Banner', () => {
     await page.getByText('Show plants').click();
 
     const banner = page.getByTestId('fertilization-banner');
-    const plantLink = banner.getByRole('link').first();
-    const plantName = await plantLink.textContent();
-    expect(plantName).toBeTruthy();
-
-    await banner.getByRole('button', { name: 'Log' }).first().click();
+    // A seeded plant, not just the first one: other specs running in parallel add plants to
+    // this account and delete them again, possibly before the log is saved
+    const plantName = SEED_PLANTS.household.nickname;
+    await banner
+      .getByRole('listitem')
+      .filter({ has: page.getByRole('link', { name: plantName, exact: true }) })
+      .getByRole('button', { name: 'Log' })
+      .click();
 
     const dialog = page.getByRole('alertdialog');
     await expect(dialog).toBeVisible({ timeout: 5000 });
     await expect(dialog.getByText('Log fertilization?')).toBeVisible();
-    await expect(dialog.getByText(plantName!)).toBeVisible();
+    await expect(dialog.getByText(plantName)).toBeVisible();
 
     // Confirm
     await page.getByRole('button', { name: 'Yes, log it' }).click();
 
     await expect(getToast(page, 'Fertilization Logged')).toBeVisible({ timeout: 10000 });
-    await expect(banner.getByRole('link', { name: plantName! })).not.toBeVisible({ timeout: 5000 });
+    await expect(banner.getByRole('link', { name: plantName, exact: true })).not.toBeVisible({ timeout: 5000 });
   });
 
   test('should snooze banner for 1 week', async ({ page }) => {
