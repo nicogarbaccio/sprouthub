@@ -121,7 +121,7 @@ const Navigation = () => {
   return (
     <React.Fragment>
       <aside
-        className="hidden lg:flex fixed inset-y-0 left-0 z-40 w-[92px] xl:w-[248px] flex-col items-center xl:items-stretch gap-1.5 bg-nav text-nav-foreground py-6 xl:py-7 xl:px-4 overflow-y-auto scrollbar-none"
+        className="hidden lg:flex fixed inset-y-0 left-0 z-40 w-[92px] xl:w-[248px] flex-col items-center xl:items-stretch gap-1.5 bg-nav text-nav-foreground border-r border-white/10 py-6 xl:py-7 xl:px-4 overflow-y-auto scrollbar-none"
         data-testid="navigation"
       >
         <Link
@@ -150,6 +150,8 @@ const Navigation = () => {
             )}
 
             <div className="flex-1" />
+            {/* Sets the account controls apart from the page links */}
+            <div className="w-10 xl:w-auto xl:mx-3.5 my-2 border-t border-white/10 shrink-0" aria-hidden="true" />
 
             {user ? (
               <>
