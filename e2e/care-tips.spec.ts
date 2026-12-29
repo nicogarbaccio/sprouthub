@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { getSupabaseAdmin, findAuthUserId } from './helpers';
+import { getSupabaseAdmin, findAuthUserId, seasonUnderReview } from './helpers';
 
 /**
  * Care tips after accepting a schedule change.
@@ -88,6 +88,9 @@ async function seedPlant(nickname: string): Promise<string> {
       plant_type: 'Ficus Elastica Tineke',
       room: 'office',
       suggested_watering_days: 7,
+      // Already on this season's schedule, so the seasonal review leaves it to the care tips
+      growing_season_days: 7,
+      schedule_season: seasonUnderReview(),
     })
     .select('id')
     .single();
@@ -179,7 +182,7 @@ test('the details page waits for waterings on the new schedule', async ({ page }
   await page.goto(`/my-plants/${plantId}`);
   await loaded;
 
-  await expect(page.getByText('Every 11 days')).toBeVisible({ timeout: 15000 });
+  await expect(page.getByText(/^Every 11 days/)).toBeVisible({ timeout: 15000 });
   await expect(page.getByText('Learning your rhythm')).toBeVisible();
   await expect(page.locator('button', { hasText: /\btips?\b/i })).toHaveCount(0);
 });
@@ -243,7 +246,7 @@ test.describe('tips update without a reload', () => {
     await sheet.getByRole('button', { name: 'Apply Change' }).click();
     await expect(sheet).toBeHidden();
 
-    await expect(page.getByText('Every 11 days')).toBeVisible();
+    await expect(page.getByText(/^Every 11 days/)).toBeVisible();
     await expect(tipsButton).toHaveCount(0);
     expect(await scheduleOf(liveId)).toBe(11);
   });
@@ -264,6 +267,29 @@ test.describe('tips update without a reload', () => {
 
     await expect.poll(() => scheduleOf(liveId)).toBe(11);
     await expect(dismissThisPlant).toHaveCount(0);
+  });
+
+  test('the dashboard holds the tip back while the plant is in the seasonal review', async ({ page }) => {
+    // On another season's schedule, so today's review has a different number for it
+    const otherSeason = ['spring', 'summer'].includes(seasonUnderReview())
+      ? { suggested_watering_days: 7, growing_season_days: 4, schedule_season: 'winter' }
+      : { suggested_watering_days: 7, growing_season_days: 7, schedule_season: 'summer' };
+    await admin().from('user_plants').update(otherSeason).eq('id', liveId);
+
+    const loaded = analysisLoaded(page, liveId);
+    await page.goto('/');
+    await loaded;
+
+    await page.getByTestId('calendar-seasonal-banner').getByRole('button', { name: 'Review schedules' }).click();
+    await expect(page.getByTestId(`seasonal-suggestion-${liveId}`)).toBeVisible();
+    await page.getByTestId('close-seasonal-review-button').click();
+
+    const review = page.getByTestId('review-suggestions-button');
+    if (await review.isVisible()) {
+      await review.click();
+      await expect(page.getByRole('dialog')).toBeVisible();
+    }
+    await expect(page.getByRole('button', { name: `Dismiss suggestions for ${LIVE_NICKNAME}` })).toHaveCount(0);
   });
 
   test('applying the tip on the card re-analyzes it against the new schedule', async ({ page }) => {

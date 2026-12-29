@@ -14,6 +14,7 @@ import {
   getCurrentSeason,
   getFactorLabels,
 } from "@/utils/watering/smartSchedule";
+import type { SpeciesSchedule } from "@/utils/watering/seasonalInterval";
 import { cn } from "@/lib/utils";
 import { useSmartWateringPreferences } from "@/hooks/useSmartWateringPreferences";
 import { useLocation } from "@/hooks/useLocation";
@@ -39,7 +40,10 @@ interface SmartWateringWizardProps {
   isOpen: boolean;
   onClose: () => void;
   onApplySchedule: (days: number) => void;
+  /** Growing-season interval to start from; the season is applied on top */
   baseDays: number;
+  /** Catalog plant, for its own seasonal change */
+  species?: SpeciesSchedule;
   plantName: string;
 }
 
@@ -55,6 +59,7 @@ export const SmartWateringWizard = ({
   onClose,
   onApplySchedule,
   baseDays,
+  species,
   plantName,
 }: SmartWateringWizardProps) => {
   const [currentStep, setCurrentStep] = useState(1);
@@ -167,7 +172,8 @@ export const SmartWateringWizard = ({
       ) {
         const baseResult = calculateSmartWateringSchedule(
           baseDays,
-          factors as WateringFactors
+          factors as WateringFactors,
+          species
         );
 
         let finalResult = baseResult;

@@ -1,7 +1,11 @@
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
 import { utilityToast, plantToast, fertilizationToast, restToast } from '@/utils/notifications/toast';
-import { parseDateOnly } from '@/utils/watering/schedule';
+import { getPlantSummary } from '@/data/plantSummaries';
+import { getSeason, resolveHemisphereFromEnvironment } from '@/utils/season';
+import { DEFAULT_WATERING_DAYS, parseDateOnly } from '@/utils/watering/schedule';
+import { saveChosenSchedule } from '@/utils/watering/saveSchedule';
+import { newPlantSchedule } from '@/utils/watering/seasonalInterval';
 import { hookLogger, trackOperation } from '@/utils/hookLogging';
 import { handleApiError } from '@/utils/errorHandling';
 import { WATERING_RECORD_TYPE } from '@/utils/watering/notesPrefixes';
@@ -73,7 +77,11 @@ export const usePlantActions = ({
           image: plantData.image,
           image_source: plantData.image_source,
           room: plantData.room,
-          suggested_watering_days: plantData.suggested_watering_days,
+          ...newPlantSchedule(
+            getPlantSummary(plantData.plant_type),
+            plantData.suggested_watering_days ?? DEFAULT_WATERING_DAYS,
+            getSeason(new Date(), resolveHemisphereFromEnvironment().hemisphere)
+          ),
           is_outdoor_plant: plantData.is_outdoor_plant || false,
           household_id: plantData.household_id || null,
           alternative_names: plantData.alternative_names || [],
@@ -311,12 +319,7 @@ export const usePlantActions = ({
         newSchedule,
       });
 
-      const { error } = await supabase
-        .from('user_plants')
-        .update({ suggested_watering_days: newSchedule })
-        .eq('id', plantId);
-
-      if (error) throw error;
+      await saveChosenSchedule(plantId, newSchedule);
 
       utilityToast.info(
         'Schedule Updated',

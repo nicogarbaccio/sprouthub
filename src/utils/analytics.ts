@@ -4,7 +4,7 @@ import type { PostponementRecord } from '@/hooks/usePostponementData';
 import { differenceInDays, format, startOfWeek, startOfMonth, subDays } from 'date-fns';
 
 import { getPlantFertilizationStatus } from '@/utils/plants/fertilizationAdvice';
-import { calendarSeasonalService } from '@/services/calendarSeasonalService';
+import { getSeason, resolveHemisphereFromEnvironment } from '@/utils/season';
 import { calculateWateringSchedule, getDaysSince } from '@/utils/watering/schedule';
 
 export interface Insight {
@@ -389,18 +389,6 @@ function generateTip(
   }
 
   if (analysis.pattern === 'consistent') {
-    // Try a gentle seasonal note instead of generic praise
-    const season = calendarSeasonalService.getCurrentSeason(40);
-    const adjustment = calendarSeasonalService.getSeasonalAdjustment(
-      scheduleDays, season, '', false
-    );
-    if (Math.abs(adjustment.adjustmentDays) >= 2) {
-      const suggested = scheduleDays + adjustment.adjustmentDays;
-      const seasonLabel = season.charAt(0).toUpperCase() + season.slice(1);
-      return adjustment.adjustmentDays < 0
-        ? `${seasonLabel} tip: may want water every ~${suggested} days instead of ${scheduleDays}`
-        : `${seasonLabel} tip: can probably go ~${suggested} days between waterings instead of ${scheduleDays}`;
-    }
     return 'On track — keep it up!';
   }
 
@@ -682,7 +670,7 @@ export function getAnalyticsInsights(
 
   // Seasonal context — one gentle line based on current season
   if (plants.length > 0) {
-    const season = calendarSeasonalService.getCurrentSeason(40);
+    const season = getSeason(new Date(), resolveHemisphereFromEnvironment().hemisphere);
     const seasonalTips: Record<string, string> = {
       spring: 'Spring is here — most plants are waking up and may want water a bit more often',
       summer: 'Peak growing season — keep an eye on soil drying out faster than usual',

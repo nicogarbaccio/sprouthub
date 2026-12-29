@@ -2,16 +2,21 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { z } from 'zod';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/integrations/supabase/client';
+import { getPlantSummary } from '@/data/plantSummaries';
+import { getSeasonalSuggestion } from '@/services/calendarSeasonalService';
 import {
-  calendarSeasonalService,
-  Season,
-  UpcomingSeasonChange,
-} from '@/services/calendarSeasonalService';
+  chosenSchedule,
+  getSeasonReviewTarget,
+  seasonalSchedule,
+  type SeasonReviewTarget,
+  type StoredSchedule,
+} from '@/utils/watering/seasonalInterval';
 import { hookLogger, trackOperation } from '@/utils/hookLogging';
 import { safeJsonParse } from '@/utils/safeJsonParse';
 import {
   resolveHemisphereFromEnvironment,
   type HemisphereInput,
+  type Season,
 } from '@/utils/season';
 
 const dismissalSchema = z.object({
@@ -21,6 +26,26 @@ const dismissalSchema = z.object({
 
 const HOOK_NAME = 'useCalendarSeasonalNotification';
 
+/**
+ * Suggestions dismissed before this were calculated without the species' own winter interval, so
+ * they don't hide the corrected ones.
+ */
+const SPECIES_SCHEDULES_SINCE = new Date('2026-12-29T02:00:00Z');
+
+/** Whether a stored dismissal still counts. An undated one is from an old version. */
+export function isCurrentDismissal(dismissedAt: string | null | undefined): boolean {
+  return Boolean(dismissedAt) && new Date(dismissedAt!) >= SPECIES_SCHEDULES_SINCE;
+}
+
+interface ReviewPlant extends StoredSchedule {
+  id: string;
+  nickname: string;
+  plant_type: string;
+  is_outdoor_plant: boolean | null;
+  watering_paused_until: string | null;
+  lastSeasonal: { season: string; watering_days: number } | null;
+}
+
 export interface PlantSeasonalSuggestion {
   plantId: string;
   plantNickname: string;
@@ -28,12 +53,13 @@ export interface PlantSeasonalSuggestion {
   isOutdoor: boolean;
   currentWateringDays: number;
   suggestedWateringDays: number;
-  adjustmentDays: number;
+  growingSeasonDays: number;
   reasoning: string;
 }
 
 interface UseCalendarSeasonalNotificationReturn {
-  upcomingChange: UpcomingSeasonChange | null;
+  /** The season being reviewed: the current one, or the next in the week before it starts */
+  review: SeasonReviewTarget | null;
   shouldShowNotification: boolean;
   plantSuggestions: PlantSeasonalSuggestion[];
   isLoading: boolean;
@@ -44,11 +70,29 @@ interface UseCalendarSeasonalNotificationReturn {
   applySuggestion: (plantId: string, days: number) => Promise<void>;
 }
 
+/** Each plant's most recently applied seasonal schedule */
+async function fetchLastSeasonalSchedules(plantIds: string[]) {
+  const latest = new Map<string, { season: string; watering_days: number }>();
+  if (plantIds.length === 0) return latest;
+
+  const { data, error } = await supabase
+    .from('plant_seasonal_schedules')
+    .select('plant_id, season, watering_days')
+    .in('plant_id', plantIds)
+    .not('applied_at', 'is', null)
+    .order('applied_at', { ascending: false });
+  if (error) throw error;
+
+  for (const row of data ?? []) {
+    if (row.plant_id && !latest.has(row.plant_id)) latest.set(row.plant_id, row);
+  }
+  return latest;
+}
+
 /**
- * Hook to manage calendar-based seasonal notifications
- *
- * This hook works independently of weather data and provides seasonal
- * change notifications based purely on calendar dates.
+ * The calendar-based seasonal review: which plants should move to the season's schedule. Shown
+ * from a week before a season starts until it's dismissed or every plant is on that schedule.
+ * Works without weather data.
  */
 export function useCalendarSeasonalNotification(
   /**
@@ -59,14 +103,11 @@ export function useCalendarSeasonalNotification(
   hemisphereInput: HemisphereInput = {}
 ): UseCalendarSeasonalNotificationReturn {
   const { hemisphere } = resolveHemisphereFromEnvironment(hemisphereInput);
-  // The service still takes a latitude; a sign-carrying sentinel conveys the resolved
-  // hemisphere without pretending to know a real coordinate.
-  const latitude = hemisphere === 'southern' ? -1 : 1;
   const { user } = useAuth();
 
-  const [upcomingChange, setUpcomingChange] = useState<UpcomingSeasonChange | null>(null);
+  const [review, setReview] = useState<SeasonReviewTarget | null>(null);
   const [shouldShowNotification, setShouldShowNotification] = useState(false);
-  const [plants, setPlants] = useState<any[]>([]);
+  const [plants, setPlants] = useState<ReviewPlant[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -113,7 +154,7 @@ export function useCalendarSeasonalNotification(
             return isStillSnoozed;
           }
 
-          if (data.dismissed_at) {
+          if (isCurrentDismissal(data.dismissed_at)) {
             tracker.complete({ dismissed: true, snoozed: false, source: 'db' });
             return true;
           }
@@ -139,8 +180,9 @@ export function useCalendarSeasonalNotification(
             return isStillSnoozed;
           }
 
-          tracker.complete({ dismissed: true, snoozed: false, source: 'localStorage' });
-          return true;
+          const dismissed = isCurrentDismissal(localData.dismissed_at);
+          tracker.complete({ dismissed, snoozed: false, source: 'localStorage' });
+          return dismissed;
         }
 
         tracker.complete({ dismissed: false });
@@ -154,10 +196,8 @@ export function useCalendarSeasonalNotification(
     [user]
   );
 
-  /**
-   * Load user's plants, excluding those already reviewed for the given season/year
-   */
-  const loadPlants = useCallback(async (season?: Season, year?: number) => {
+  /** Load the user's plants with the last seasonal change each one had */
+  const loadPlants = useCallback(async () => {
     if (!user) return;
 
     const tracker = trackOperation(HOOK_NAME, 'loadPlants');
@@ -165,31 +205,15 @@ export function useCalendarSeasonalNotification(
     try {
       const { data, error } = await supabase
         .from('user_plants')
-        .select('id, nickname, plant_type, is_outdoor_plant, suggested_watering_days')
+        .select(
+          'id, nickname, plant_type, is_outdoor_plant, suggested_watering_days, growing_season_days, schedule_season, schedule_changed_at, created_at, watering_paused_until'
+        )
         .eq('user_id', user.id);
-
       if (error) throw error;
 
-      let filteredPlants = data || [];
-
-      // Filter out plants that already have a seasonal schedule for this season/year
-      if (season && year && filteredPlants.length > 0) {
-        const plantIds = filteredPlants.map(p => p.id);
-        const { data: existingSchedules } = await supabase
-          .from('plant_seasonal_schedules')
-          .select('plant_id')
-          .in('plant_id', plantIds)
-          .eq('season', season)
-          .eq('year', year);
-
-        if (existingSchedules && existingSchedules.length > 0) {
-          const reviewedPlantIds = new Set(existingSchedules.map(s => s.plant_id));
-          filteredPlants = filteredPlants.filter(p => !reviewedPlantIds.has(p.id));
-        }
-      }
-
-      setPlants(filteredPlants);
-      tracker.complete({ plantCount: filteredPlants.length, totalPlants: data?.length || 0 });
+      const lastSeasonal = await fetchLastSeasonalSchedules((data ?? []).map((p) => p.id));
+      setPlants((data ?? []).map((p) => ({ ...p, lastSeasonal: lastSeasonal.get(p.id) ?? null })));
+      tracker.complete({ plantCount: data?.length ?? 0 });
     } catch (err) {
       tracker.fail(err);
       hookLogger.error(HOOK_NAME, 'Error loading plants', err);
@@ -198,7 +222,7 @@ export function useCalendarSeasonalNotification(
   }, [user]);
 
   /**
-   * Check for upcoming season change
+   * Work out which season to review, and whether the user has dismissed it
    */
   const checkSeasonChange = useCallback(async () => {
     if (!user) return;
@@ -209,35 +233,13 @@ export function useCalendarSeasonalNotification(
       setIsLoading(true);
       setError(null);
 
-      // Check for upcoming season change
-      const change = calendarSeasonalService.checkUpcomingSeasonChange(latitude);
+      const target = getSeasonReviewTarget(new Date(), hemisphere);
+      const isDismissed = await checkDismissalStatus(target.season, target.startDate.getFullYear());
+      if (!isDismissed) await loadPlants();
 
-      if (change && change.shouldNotify) {
-        // Check if user has already dismissed this notification
-        const isDismissed = await checkDismissalStatus(
-          change.nextSeason,
-          change.changeDate.getFullYear()
-        );
-
-        if (!isDismissed) {
-          setUpcomingChange(change);
-
-          // Load plants for suggestions, excluding already-reviewed plants
-          await loadPlants(change.nextSeason, change.changeDate.getFullYear());
-
-          // Only show notification if there are plants that need review
-          // (loadPlants filters out already-reviewed plants, so plantSuggestions
-          // will be empty if all plants are done — checked via the plants state)
-          setShouldShowNotification(true);
-
-          tracker.complete({ change, shouldShow: true });
-          return;
-        }
-      }
-
-      setUpcomingChange(change);
-      setShouldShowNotification(false);
-      tracker.complete({ change, shouldShow: false });
+      setReview(target);
+      setShouldShowNotification(!isDismissed);
+      tracker.complete({ season: target.season, shouldShow: !isDismissed });
     } catch (err) {
       tracker.fail(err);
       hookLogger.error(HOOK_NAME, 'Error checking season change', err);
@@ -245,55 +247,49 @@ export function useCalendarSeasonalNotification(
     } finally {
       setIsLoading(false);
     }
-  }, [user, latitude, checkDismissalStatus, loadPlants]);
+  }, [user, hemisphere, checkDismissalStatus, loadPlants]);
 
   /**
    * Generate suggestions for all plants
    */
   const plantSuggestions = useMemo((): PlantSeasonalSuggestion[] => {
-    if (!upcomingChange || plants.length === 0) return [];
+    if (!review) return [];
 
-    return plants
-      .map((plant) => {
-        const currentDays = plant.suggested_watering_days || 7;
-        const adjustment = calendarSeasonalService.getSeasonalAdjustment(
-          currentDays,
-          upcomingChange.nextSeason,
-          plant.plant_type || 'Unknown',
-          plant.is_outdoor_plant || false
-        );
+    return plants.flatMap((plant) => {
+      const suggestion = getSeasonalSuggestion({
+        plant,
+        species: getPlantSummary(plant.plant_type),
+        season: review.season,
+        hemisphere,
+        lastSeasonal: plant.lastSeasonal,
+      });
+      if (!suggestion) return [];
 
-        const suggestedDays = currentDays + adjustment.adjustmentDays;
-
-        // Only include plants that need adjustment
-        if (adjustment.adjustmentDays === 0) return null;
-
-        return {
-          plantId: plant.id,
-          plantNickname: plant.nickname,
-          plantType: plant.plant_type,
-          isOutdoor: plant.is_outdoor_plant || false,
-          currentWateringDays: currentDays,
-          suggestedWateringDays: suggestedDays,
-          adjustmentDays: adjustment.adjustmentDays,
-          reasoning: adjustment.reasoning,
-        };
-      })
-      .filter((suggestion): suggestion is PlantSeasonalSuggestion => suggestion !== null);
-  }, [upcomingChange, plants]);
+      return [{
+        plantId: plant.id,
+        plantNickname: plant.nickname,
+        plantType: plant.plant_type,
+        isOutdoor: plant.is_outdoor_plant || false,
+        currentWateringDays: suggestion.currentDays,
+        suggestedWateringDays: suggestion.suggestedDays,
+        growingSeasonDays: suggestion.growingSeasonDays,
+        reasoning: suggestion.reasoning,
+      }];
+    });
+  }, [review, plants, hemisphere]);
 
   /**
    * Dismiss the notification for this season
    * Writes to database for cross-device sync, with localStorage as backup
    */
   const dismissNotification = useCallback(async () => {
-    if (!user || !upcomingChange) return;
+    if (!user || !review) return;
 
     const tracker = trackOperation(HOOK_NAME, 'dismissNotification');
 
     try {
-      const season = upcomingChange.nextSeason;
-      const year = upcomingChange.changeDate.getFullYear();
+      const season = review.season;
+      const year = review.startDate.getFullYear();
 
       // Write to database for cross-device sync
       const { error } = await supabase
@@ -330,7 +326,7 @@ export function useCalendarSeasonalNotification(
       hookLogger.error(HOOK_NAME, 'Error dismissing notification', err);
       throw err;
     }
-  }, [user, upcomingChange]);
+  }, [user, review]);
 
   /**
    * Snooze the notification for a specified number of days
@@ -338,7 +334,7 @@ export function useCalendarSeasonalNotification(
    */
   const snoozeNotification = useCallback(
     async (days: number) => {
-      if (!user || !upcomingChange) return;
+      if (!user || !review) return;
 
       const tracker = trackOperation(HOOK_NAME, 'snoozeNotification');
 
@@ -346,8 +342,8 @@ export function useCalendarSeasonalNotification(
         const snoozeUntil = new Date();
         snoozeUntil.setDate(snoozeUntil.getDate() + days);
 
-        const season = upcomingChange.nextSeason;
-        const year = upcomingChange.changeDate.getFullYear();
+        const season = review.season;
+        const year = review.startDate.getFullYear();
 
         // Write to database for cross-device sync
         const { error } = await supabase
@@ -383,7 +379,45 @@ export function useCalendarSeasonalNotification(
         throw err;
       }
     },
-    [user, upcomingChange]
+    [user, review]
+  );
+
+  /** Saves one plant's schedule for the season under review */
+  const saveForSeason = useCallback(
+    async (suggestion: PlantSeasonalSuggestion, days: number) => {
+      if (!review) return;
+      const species = getPlantSummary(suggestion.plantType);
+      const customized = days !== suggestion.suggestedWateringDays;
+
+      const { error } = await supabase
+        .from('user_plants')
+        .update({
+          ...(customized
+            ? chosenSchedule(species, days, review.season, {
+                days: suggestion.currentWateringDays,
+                growingSeasonDays: suggestion.growingSeasonDays,
+              })
+            : seasonalSchedule(species, suggestion.growingSeasonDays, review.season)),
+          last_schedule_review: new Date().toISOString(),
+        })
+        .eq('id', suggestion.plantId);
+      if (error) throw error;
+
+      // Shown as the plant's schedule history, and tells pattern analysis when the season changed
+      await supabase.from('plant_seasonal_schedules').upsert(
+        {
+          plant_id: suggestion.plantId,
+          season: review.season,
+          year: review.startDate.getFullYear(),
+          watering_days: days,
+          user_modified: customized,
+          applied_at: new Date().toISOString(),
+          weather_conditions: null,
+        },
+        { onConflict: 'plant_id,season,year' }
+      );
+    },
+    [review]
   );
 
   /**
@@ -394,37 +428,11 @@ export function useCalendarSeasonalNotification(
       const tracker = trackOperation(HOOK_NAME, 'applySuggestion');
 
       try {
-        const { error } = await supabase
-          .from('user_plants')
-          .update({
-            suggested_watering_days: days,
-            last_schedule_review: new Date().toISOString(),
-          })
-          .eq('id', plantId);
+        const suggestion = plantSuggestions.find((s) => s.plantId === plantId);
+        if (!suggestion) throw new Error('No seasonal suggestion for this plant');
+        await saveForSeason(suggestion, days);
 
-        if (error) throw error;
-
-        // Also write to plant_seasonal_schedules so the weather-based system
-        // knows this plant has been reviewed for this season/year
-        if (upcomingChange) {
-          const currentYear = upcomingChange.changeDate.getFullYear();
-          await supabase
-            .from('plant_seasonal_schedules')
-            .upsert({
-              plant_id: plantId,
-              season: upcomingChange.nextSeason,
-              year: currentYear,
-              watering_days: days,
-              user_modified: true,
-              applied_at: new Date().toISOString(),
-              weather_conditions: null,
-            }, {
-              onConflict: 'plant_id,season,year'
-            });
-        }
-
-        // Remove the applied plant from the list instead of reloading
-        // (reloading would recalculate adjustments on the new values, creating an infinite loop)
+        // The plant is done for this season
         setPlants(prev => prev.filter(p => p.id !== plantId));
 
         tracker.complete({ plantId, days });
@@ -434,7 +442,7 @@ export function useCalendarSeasonalNotification(
         throw err;
       }
     },
-    [upcomingChange]
+    [plantSuggestions, saveForSeason]
   );
 
   /**
@@ -447,32 +455,7 @@ export function useCalendarSeasonalNotification(
       setIsLoading(true);
 
       for (const suggestion of plantSuggestions) {
-        const { error } = await supabase
-          .from('user_plants')
-          .update({
-            suggested_watering_days: suggestion.suggestedWateringDays,
-            last_schedule_review: new Date().toISOString(),
-          })
-          .eq('id', suggestion.plantId);
-
-        if (error) throw error;
-
-        // Write to plant_seasonal_schedules
-        if (upcomingChange) {
-          await supabase
-            .from('plant_seasonal_schedules')
-            .upsert({
-              plant_id: suggestion.plantId,
-              season: upcomingChange.nextSeason,
-              year: upcomingChange.changeDate.getFullYear(),
-              watering_days: suggestion.suggestedWateringDays,
-              user_modified: false,
-              applied_at: new Date().toISOString(),
-              weather_conditions: null,
-            }, {
-              onConflict: 'plant_id,season,year'
-            });
-        }
+        await saveForSeason(suggestion, suggestion.suggestedWateringDays);
       }
 
       // Clear all plants so suggestions list becomes empty
@@ -489,7 +472,7 @@ export function useCalendarSeasonalNotification(
     } finally {
       setIsLoading(false);
     }
-  }, [plantSuggestions, upcomingChange, dismissNotification]);
+  }, [plantSuggestions, saveForSeason, dismissNotification]);
 
   /**
    * Check for season changes on mount and daily
@@ -512,7 +495,7 @@ export function useCalendarSeasonalNotification(
   }, [user, checkSeasonChange]);
 
   return {
-    upcomingChange,
+    review,
     shouldShowNotification,
     plantSuggestions,
     isLoading,

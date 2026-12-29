@@ -49,8 +49,7 @@ export function useSeasonalSuggestions({
 
       const newSuggestions = await scheduleVersioningService.generateSeasonalSuggestions(
         user.id,
-        newSeason,
-        weatherConditions
+        newSeason
       );
 
       setSuggestions(newSuggestions);
@@ -78,7 +77,7 @@ export function useSeasonalSuggestions({
         newSeason,
         days,
         weatherConditions,
-        false // not user modified
+        suggestions.find(s => s.plant_id === plantId)?.growing_season_days
       );
 
       // Mark as applied
@@ -118,7 +117,7 @@ export function useSeasonalSuggestions({
           newSeason,
           suggestion.suggested_days,
           weatherConditions,
-          false
+          suggestion.growing_season_days
         );
         
         setAppliedSuggestions(prev => new Set([...prev, suggestion.plant_id]));
@@ -149,8 +148,7 @@ export function useSeasonalSuggestions({
         plantId,
         newSeason,
         days,
-        weatherConditions,
-        true // user modified
+        weatherConditions
       );
 
       // Mark as applied
@@ -159,7 +157,7 @@ export function useSeasonalSuggestions({
       // Update the suggestion in state to reflect the custom value
       setSuggestions(prev => prev.map(s => 
         s.plant_id === plantId 
-          ? { ...s, suggested_days: days, confidence: 'high' as const, based_on: 'hybrid' as const }
+          ? { ...s, suggested_days: days, confidence: 'high' as const, based_on: 'your_choice' as const }
           : s
       ));
 

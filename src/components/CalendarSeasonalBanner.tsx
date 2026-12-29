@@ -1,11 +1,12 @@
 import { Calendar } from "lucide-react";
-import { Season, UpcomingSeasonChange } from "@/services/calendarSeasonalService";
+import type { Season } from "@/utils/season";
+import type { SeasonReviewTarget } from "@/utils/watering/seasonalInterval";
 import { HomeBanner, SEASON_TILE } from "@/components/dashboard/HomeBanner";
 import { SEASON_ICONS } from "@/components/SeasonalReviewBanner";
 import { capitalize } from "@/lib/utils";
 
 interface CalendarSeasonalBannerProps {
-  upcomingChange: UpcomingSeasonChange;
+  review: SeasonReviewTarget;
   plantCount: number;
   onReviewClick: () => void;
   onDismiss: () => void;
@@ -13,34 +14,35 @@ interface CalendarSeasonalBannerProps {
 }
 
 const GUIDANCE: Record<Season, string> = {
-  spring:
-    "As we transition to spring, most plants need more frequent watering due to active growth and warming temperatures.",
-  summer: "Summer heat and longer daylight hours mean most plants need much more frequent watering.",
-  fall: "As we transition to fall, most plants need less frequent watering as temperatures cool and growth slows.",
-  winter: "Winter dormancy and reduced light mean most plants need much less frequent watering.",
+  spring: "Plants start growing again as the days get longer, so most need water more often than in winter.",
+  summer: "Plants are in full growth, so most need water more often than in the colder months.",
+  fall: "Growth slows as the days get shorter, so most plants need water less often.",
+  winter: "Plants barely grow in low winter light, so most need water much less often.",
 };
 
 export function CalendarSeasonalBanner({
-  upcomingChange,
+  review,
   plantCount,
   onReviewClick,
   onDismiss,
   onSnooze,
 }: CalendarSeasonalBannerProps) {
-  const { nextSeason: season, daysUntilChange } = upcomingChange;
+  const { season, daysUntilStart } = review;
   const name = capitalize(season);
   const title =
-    daysUntilChange === 0
-      ? `${name} begins today`
-      : daysUntilChange === 1
-        ? `${name} starts tomorrow`
-        : `${name} starts in ${daysUntilChange} days`;
+    daysUntilStart < 0
+      ? `${name} schedules are ready`
+      : daysUntilStart === 0
+        ? `${name} begins today`
+        : daysUntilStart === 1
+          ? `${name} starts tomorrow`
+          : `${name} starts in ${daysUntilStart} days`;
 
   return (
     <HomeBanner
       tileClasses={SEASON_TILE[season]}
       icon={SEASON_ICONS[season]}
-      chip={upcomingChange.changeDate.toLocaleDateString(undefined, { month: "long", day: "numeric" })}
+      chip={review.startDate.toLocaleDateString(undefined, { month: "long", day: "numeric" })}
       title={title}
       onDismiss={onDismiss}
       dismissLabel="Dismiss season reminder"

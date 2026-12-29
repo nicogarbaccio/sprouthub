@@ -139,6 +139,22 @@ export function getNextSeasonChange(
     };
 }
 
+/** The day the season a date falls in began. */
+export function getSeasonStart(date: Date, hemisphere: Hemisphere): Date {
+    const { month, day } = seasonStartsFor(hemisphere)[getSeason(date, hemisphere)];
+    const start = new Date(date.getFullYear(), month, day);
+    // The December season runs into the next year
+    return start <= date ? start : new Date(date.getFullYear() - 1, month, day);
+}
+
+/** The year a season's current or, if it isn't here yet, next occurrence starts in. */
+export function getSeasonYear(season: Season, date: Date, hemisphere: Hemisphere): number {
+    if (getSeason(date, hemisphere) === season) return getSeasonStart(date, hemisphere).getFullYear();
+    const { month, day } = seasonStartsFor(hemisphere)[season];
+    const thisYear = new Date(date.getFullYear(), month, day);
+    return thisYear > date ? date.getFullYear() : date.getFullYear() + 1;
+}
+
 /** Title-cased season name for display. */
 export function formatSeasonName(season: Season): string {
     return season.charAt(0).toUpperCase() + season.slice(1);

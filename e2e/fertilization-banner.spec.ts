@@ -138,7 +138,7 @@ test.describe.serial('Fertilization Banner', () => {
 
     await gotoDashboardWithBanner(page);
 
-    await page.getByRole('button', { name: '1 week' }).click();
+    await page.getByTestId('fertilization-banner').getByRole('button', { name: '1 week' }).click();
 
     await expect(page.getByRole('alertdialog')).toBeVisible({ timeout: 5000 });
     await expect(page.getByText('Snooze for 1 week?')).toBeVisible();

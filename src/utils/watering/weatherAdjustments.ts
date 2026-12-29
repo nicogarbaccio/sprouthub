@@ -30,8 +30,6 @@ export interface WeatherAdjustmentResult {
 export interface WeatherAdjustmentContext {
   /** Weather affects outdoor plants more directly than indoor ones. */
   isOutdoor?: boolean;
-  /** Plant type, used only for consistency with the shared context shape. */
-  plantType?: string;
 }
 
 /**
@@ -58,7 +56,6 @@ export function calculateWeatherScheduleAdjustments(
   const factors = getWeatherFactors(
     {
       currentScheduleDays: baseScheduleDays,
-      plantType: context.plantType ?? '',
       isOutdoor: context.isOutdoor ?? false,
     },
     weatherData
@@ -91,10 +88,9 @@ export function applyWeatherAdjustments(
   const result = calculateScheduleAdjustment(
     {
       currentScheduleDays: baseScheduleDays,
-      plantType: context.plantType ?? '',
       isOutdoor: context.isOutdoor ?? false,
     },
-    { weather: weatherData }
+    weatherData
   );
 
   return result.suggestedDays;

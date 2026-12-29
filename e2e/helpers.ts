@@ -1,3 +1,5 @@
+import { getSeasonReviewTarget } from '../src/utils/watering/seasonalInterval';
+import type { Season } from '../src/utils/season';
 import { createClient } from '@supabase/supabase-js';
 import { expect, type Page, type Locator } from '@playwright/test';
 
@@ -391,3 +393,8 @@ export const deleteJournalEntriesByPattern = async (titlePattern: string, userEm
     console.error('Unexpected error during journal entry cleanup:', error);
   }
 };
+
+/** The season schedules should be on today: the coming one in the week before it starts */
+export function seasonUnderReview(): Season {
+  return getSeasonReviewTarget(new Date(), 'northern').season;
+}

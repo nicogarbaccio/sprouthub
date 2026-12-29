@@ -1,5 +1,6 @@
 import { toast } from "sonner";
-import { Season } from "@/services/calendarSeasonalService";
+import type { Season } from "@/utils/season";
+import { MAX_WATERING_DAYS } from "@/utils/watering/bounds";
 import { PlantSeasonalSuggestion } from "@/hooks/useCalendarSeasonalNotification";
 import { ScheduleReviewSheet } from "@/components/seasonal/ScheduleReviewSheet";
 import { SEASON_TILE } from "@/components/dashboard/HomeBanner";
@@ -58,7 +59,7 @@ export function CalendarSeasonalDialog({
         year: "numeric",
       })}`}
       isLoading={isLoading}
-      maxCustomDays={45}
+      maxCustomDays={MAX_WATERING_DAYS}
       onApply={(plantId, days) => onApplySuggestion(plantId, days)}
       onApplyAll={handleApplyAll}
       items={suggestions.map((s) => ({

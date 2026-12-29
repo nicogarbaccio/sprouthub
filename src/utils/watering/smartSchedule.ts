@@ -1,6 +1,6 @@
 import { getSeason, resolveHemisphereFromEnvironment } from '@/utils/season';
 import { clampWateringInterval } from './bounds';
-import { getSeasonalFactor } from './scheduleAdjustment';
+import { seasonRatio, type SpeciesSchedule } from './seasonalInterval';
 
 export interface WateringFactors {
   plantSize: 'small' | 'medium' | 'large';
@@ -22,19 +22,15 @@ export interface SmartScheduleResult {
 
 /**
  * Calculates a smart watering schedule based on plant and environmental factors
- * @param baseDays - The base watering schedule from plant catalog
+ * @param baseDays - The plant's growing-season interval, before any seasonal change
  * @param factors - Environmental and care factors
+ * @param species - Catalog plant, for its own seasonal change; omit for a custom plant
  * @returns SmartScheduleResult with recommended schedule and explanations
  */
 export const calculateSmartWateringSchedule = (
   baseDays: number,
   factors: WateringFactors,
-  /**
-   * Optional plant context. Supplying it lets the seasonal component apply the same
-   * drought-tolerance, moisture-sensitivity and outdoor modifiers the seasonal banner uses.
-   * Omitting it yields the neutral indoor case.
-   */
-  plantContext: { plantType?: string; isOutdoor?: boolean } = {}
+  species?: SpeciesSchedule
 ): SmartScheduleResult => {
   let adjustment = 0;
   const reasons: string[] = [];
@@ -99,20 +95,12 @@ export const calculateSmartWateringSchedule = (
       break;
   }
 
-  // Seasonal adjustment — delegated to the canonical percentage-based model so the wizard
-  // cannot recommend a different interval than the seasonal banner for the same plant and
-  // season. This used to be a flat offset table (winter +3, summer -1, fall +1), which meant a
-  // 3-day fern and a 45-day Lithops received the same absolute nudge.
-  const seasonalFactor = getSeasonalFactor(
-    {
-      currentScheduleDays: baseDays,
-      plantType: plantContext.plantType ?? '',
-      isOutdoor: plantContext.isOutdoor ?? false,
-    },
-    factors.season
-  );
-  adjustment += seasonalFactor.days;
-  reasons.push(seasonalFactor.reason);
+  // The same seasonal ratio the seasonal review uses, so the two can't disagree about a season
+  const seasonalDays = Math.round(baseDays * seasonRatio(species, factors.season)) - baseDays;
+  if (seasonalDays !== 0) {
+    adjustment += seasonalDays;
+    reasons.push(`Growth slows in ${factors.season}, so the soil stays moist longer`);
+  }
 
   // Care style preferences (user behavior adaptation)
   switch (factors.careStyle) {
@@ -148,9 +136,10 @@ export const calculateSmartWateringSchedule = (
   // (which allows up to 90) and the catalog, which ships Lithops at exactly 45.
   const recommendedDays = clampWateringInterval(baseDays + adjustment);
 
-  // Determine confidence based on adjustment magnitude
+  // Confidence falls as the plant's setting gets further from typical. The seasonal change is
+  // expected, so it doesn't count.
   let confidence: 'low' | 'medium' | 'high';
-  const adjustmentMagnitude = Math.abs(adjustment);
+  const adjustmentMagnitude = Math.abs(adjustment - seasonalDays);
   if (adjustmentMagnitude <= 2) {
     confidence = 'high';
   } else if (adjustmentMagnitude <= 4) {

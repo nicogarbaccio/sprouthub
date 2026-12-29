@@ -2,9 +2,10 @@ import { supabase } from '@/integrations/supabase/client';
 import { WeatherData } from './weatherTypes';
 import { Season } from './seasonalDetectionService';
 import type { Database } from '@/integrations/supabase/types';
-import { excludePostponements } from '@/utils/watering/notesPrefixes';
-import { calculateScheduleAdjustment } from '@/utils/watering/scheduleAdjustment';
-import { clampWateringInterval } from '@/utils/watering/bounds';
+import { getPlantSummary } from '@/data/plantSummaries';
+import { getSeasonalSuggestion } from './calendarSeasonalService';
+import { getSeasonYear, resolveHemisphereFromEnvironment } from '@/utils/season';
+import { chosenSchedule, readSchedule, seasonalSchedule } from '@/utils/watering/seasonalInterval';
 
 type PlantSeasonalSchedule = Database['public']['Tables']['plant_seasonal_schedules']['Row'];
 type PlantSeasonalScheduleInsert = Database['public']['Tables']['plant_seasonal_schedules']['Insert'];
@@ -16,20 +17,8 @@ export interface SeasonalScheduleSuggestion {
   suggested_days: number;
   confidence: 'high' | 'medium' | 'low';
   reasoning: string[];
-  based_on: 'previous_year' | 'weather_conditions' | 'plant_type' | 'hybrid';
-  previous_schedule?: {
-    year: number;
-    days: number;
-    performance: 'good' | 'fair' | 'poor'; // Based on user behavior
-  };
-}
-
-export interface SchedulePerformanceMetrics {
-  schedule_id: string;
-  user_satisfaction: 'good' | 'fair' | 'poor';
-  watering_frequency_actual: number; // Days between waterings from records
-  overwatering_incidents: number;
-  user_modifications: number;
+  based_on: 'species' | 'typical_houseplant' | 'your_choice';
+  growing_season_days: number;
 }
 
 class ScheduleVersioningService {
@@ -38,8 +27,7 @@ class ScheduleVersioningService {
    */
   async generateSeasonalSuggestions(
     userId: string,
-    newSeason: Season,
-    weatherConditions: WeatherData
+    newSeason: Season
   ): Promise<SeasonalScheduleSuggestion[]> {
     try {
       // Get user's plants
@@ -52,21 +40,9 @@ class ScheduleVersioningService {
       if (!plants || plants.length === 0) return [];
 
       const suggestions: SeasonalScheduleSuggestion[] = [];
-      const currentYear = new Date().getFullYear();
 
       for (const plant of plants) {
-        // Check if plant needs review before generating suggestion
-        const needsReview = await this.needsSeasonalReview(plant.id, newSeason, currentYear);
-        if (!needsReview) {
-          continue;
-        }
-
-        const suggestion = await this.generatePlantSuggestion(
-          plant,
-          newSeason,
-          currentYear,
-          weatherConditions
-        );
+        const suggestion = await this.generatePlantSuggestion(plant, newSeason);
 
         if (suggestion) {
           suggestions.push(suggestion);
@@ -80,295 +56,73 @@ class ScheduleVersioningService {
     }
   }
 
-  /**
-   * Generate suggestion for a specific plant
-   */
+  /** The same suggestion the calendar review makes; weather decides when, not how much. */
   private async generatePlantSuggestion(
     plant: Database['public']['Tables']['user_plants']['Row'],
-    season: Season,
-    year: number,
-    weatherConditions: WeatherData
+    season: Season
   ): Promise<SeasonalScheduleSuggestion | null> {
-    try {
-      // Get historical schedules for this plant and season
-      const { data: historicalSchedules, error } = await supabase
-        .from('plant_seasonal_schedules')
-        .select('*')
-        .eq('plant_id', plant.id)
-        .eq('season', season)
-        .order('year', { ascending: false })
-        .limit(3);
-
-      if (error) throw error;
-
-      const currentWateringDays = plant.suggested_watering_days || 7;
-      let suggestedDays = currentWateringDays;
-      let confidence: 'high' | 'medium' | 'low' = 'low';
-      let basedOn: SeasonalScheduleSuggestion['based_on'] = 'weather_conditions';
-      const reasoning: string[] = [];
-      let previousSchedule: SeasonalScheduleSuggestion['previous_schedule'];
-
-      // Check if we have previous year's data
-      const lastYearSchedule = historicalSchedules?.find(s => s.year === year - 1);
-
-      if (lastYearSchedule) {
-        // Base suggestion on previous year
-        suggestedDays = lastYearSchedule.watering_days;
-        basedOn = 'previous_year';
-        confidence = 'high';
-        reasoning.push(`Based on last year's ${season} schedule (${lastYearSchedule.watering_days} days)`);
-
-        previousSchedule = {
-          year: lastYearSchedule.year,
-          days: lastYearSchedule.watering_days,
-          performance: await this.evaluateSchedulePerformance(lastYearSchedule.id)
-        };
-
-        // Adjust based on performance
-        if (previousSchedule.performance === 'poor') {
-          suggestedDays = this.adjustForPoorPerformance(suggestedDays, season);
-          reasoning.push('Adjusted due to poor performance last year');
-          confidence = 'medium';
-        }
-      } else {
-        // No historical data, base on weather and plant type
-        suggestedDays = this.calculateWeatherBasedSchedule(
-          currentWateringDays,
-          season,
-          weatherConditions,
-          plant.is_outdoor_plant,
-          plant.plant_type
-        );
-        basedOn = 'weather_conditions';
-        confidence = 'medium';
-        reasoning.push(`Adjusted for ${season} weather conditions`);
-      }
-
-      // Add plant-specific reasoning
-      if (plant.is_outdoor_plant) {
-        reasoning.push('Outdoor plant - more sensitive to seasonal changes');
-      } else {
-        reasoning.push('Indoor plant - less seasonal variation needed');
-        // Indoor plants need less dramatic adjustments
-        const adjustment = Math.abs(suggestedDays - currentWateringDays);
-        if (adjustment > 2) {
-          suggestedDays = currentWateringDays + Math.sign(suggestedDays - currentWateringDays) * 2;
-          reasoning.push('Limited adjustment for indoor conditions');
-        }
-      }
-
-      // Weather-specific adjustments
-      this.addWeatherReasoningAndAdjustments(
-        weatherConditions,
-        season,
-        reasoning,
-        plant.is_outdoor_plant
-      );
-
-      // Single shared clamp. The previous 1–21 bound here was the tightest of the four that
-      // existed and silently prevented any plant on a 21-day-or-longer schedule from ever
-      // being extended, which is exactly the case slow-drinking plants need.
-      suggestedDays = clampWateringInterval(suggestedDays);
-
-      // Only suggest if there's a meaningful change
-      if (Math.abs(suggestedDays - currentWateringDays) < 1) {
-        return null;
-      }
-
-      return {
-        plant_id: plant.id,
-        plant_nickname: plant.nickname,
-        current_watering_days: currentWateringDays,
-        suggested_days: Math.round(suggestedDays),
-        confidence,
-        reasoning,
-        based_on: basedOn,
-        previous_schedule: previousSchedule
-      };
-
-    } catch (error) {
+    const { data: lastSeasonal, error } = await supabase
+      .from('plant_seasonal_schedules')
+      .select('season, watering_days')
+      .eq('plant_id', plant.id)
+      .not('applied_at', 'is', null)
+      .order('applied_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error) {
       console.error(`Error generating suggestion for plant ${plant.id}:`, error);
       return null;
     }
-  }
 
-  /**
-   * Calculate a weather- and season-adjusted watering schedule.
-   *
-   * Delegates to the canonical percentage-based model. This previously applied flat day
-   * offsets scaled by an indoor/outdoor multiplier, which disagreed with the seasonal banner
-   * for every plant — the banner used percentages while this used days, so the same plant in
-   * the same season got two different suggestions depending on which surface produced it.
-   */
-  private calculateWeatherBasedSchedule(
-    currentDays: number,
-    season: Season,
-    weather: WeatherData,
-    isOutdoor: boolean | null,
-    plantType: string
-  ): number {
-    return calculateScheduleAdjustment(
-      {
-        currentScheduleDays: currentDays,
-        plantType,
-        isOutdoor: Boolean(isOutdoor),
-      },
-      { season, weather }
-    ).suggestedDays;
-  }
+    const species = getPlantSummary(plant.plant_type);
+    const suggestion = getSeasonalSuggestion({
+      plant,
+      species,
+      season,
+      hemisphere: resolveHemisphereFromEnvironment().hemisphere,
+      lastSeasonal,
+    });
+    if (!suggestion) return null;
 
-  /**
-   * Add weather-specific reasoning and adjustments
-   */
-  private addWeatherReasoningAndAdjustments(
-    weather: WeatherData,
-    _season: Season,
-    reasoning: string[],
-    isOutdoor: boolean | null
-  ): void {
-    // Temperature considerations
-    if (weather.current_temp_celsius > 30) {
-      reasoning.push('Very hot weather increases water needs');
-    } else if (weather.current_temp_celsius < 5) {
-      reasoning.push('Cold weather reduces water needs');
-    }
-
-    // Humidity considerations
-    if (weather.current_humidity_percent < 30) {
-      reasoning.push('Low humidity increases evaporation');
-    } else if (weather.current_humidity_percent > 80) {
-      reasoning.push('High humidity reduces water needs');
-    }
-
-    // Rain considerations
-    if (isOutdoor && weather.upcoming_rain_probability > 70) {
-      reasoning.push('High rain probability for outdoor plants');
-    }
-
-    // Daylight considerations
-    if (weather.daylight_hours > 14) {
-      reasoning.push('Long daylight hours increase photosynthesis');
-    } else if (weather.daylight_hours < 8) {
-      reasoning.push('Short daylight hours reduce plant activity');
-    }
-  }
-
-  /**
-   * Adjust schedule for poor performance
-   */
-  private adjustForPoorPerformance(currentDays: number, season: Season): number {
-    // If performance was poor, try the opposite direction
-    switch (season) {
-      case 'spring':
-      case 'summer':
-        // If watering was too frequent, increase interval
-        return Math.min(currentDays + 2, 14);
-      case 'fall':
-      case 'winter':
-        // If watering was too infrequent, decrease interval
-        return Math.max(currentDays - 1, 3);
-      default:
-        return currentDays;
-    }
-  }
-
-  /**
-   * Evaluate schedule performance based on user behavior
-   */
-  private async evaluateSchedulePerformance(scheduleId: string): Promise<'good' | 'fair' | 'poor'> {
-    try {
-      // Get the schedule to find the plant and time period
-      const { data: schedule, error: scheduleError } = await supabase
-        .from('plant_seasonal_schedules')
-        .select('*')
-        .eq('id', scheduleId)
-        .single();
-
-      if (scheduleError || !schedule) return 'fair';
-
-      // Get watering records during the period this schedule was active
-      const seasonStart = new Date(schedule.year, this.getSeasonStartMonth(schedule.season as Season), 1);
-      const seasonEnd = new Date(schedule.year, this.getSeasonStartMonth(schedule.season as Season) + 3, 0);
-
-      const { data: rawRecords, error: recordsError } = await supabase
-        .from('watering_records')
-        .select('*')
-        .eq('plant_id', schedule.plant_id)
-        .gte('watered_at', seasonStart.toISOString())
-        .lte('watered_at', seasonEnd.toISOString())
-        .order('watered_at');
-
-      if (recordsError || !rawRecords) return 'fair';
-
-      // Postponements are stored as watering_records but represent the user deciding NOT
-      // to water. Counting them shrinks the average interval and makes a well-managed
-      // plant look like it's being watered too often.
-      const wateringRecords = excludePostponements(rawRecords);
-
-      // Calculate actual watering frequency
-      if (wateringRecords.length < 2) return 'fair';
-
-      const intervals = [];
-      for (let i = 1; i < wateringRecords.length; i++) {
-        const prev = new Date(wateringRecords[i - 1].watered_at);
-        const curr = new Date(wateringRecords[i].watered_at);
-        const daysBetween = (curr.getTime() - prev.getTime()) / (1000 * 60 * 60 * 24);
-        intervals.push(daysBetween);
-      }
-
-      const avgInterval = intervals.reduce((sum, interval) => sum + interval, 0) / intervals.length;
-      const scheduledInterval = schedule.watering_days;
-
-      // Good performance: actual interval close to scheduled
-      const deviation = Math.abs(avgInterval - scheduledInterval) / scheduledInterval;
-
-      if (deviation < 0.2) return 'good';      // Within 20%
-      if (deviation < 0.5) return 'fair';      // Within 50%
-      return 'poor';                           // More than 50% deviation
-
-    } catch (error) {
-      console.error('Error evaluating schedule performance:', error);
-      return 'fair';
-    }
-  }
-
-  /**
-   * Get the starting month for a season (0-based)
-   */
-  private getSeasonStartMonth(season: Season): number {
-    switch (season) {
-      case 'spring': return 2;  // March
-      case 'summer': return 5;  // June
-      case 'fall': return 8;    // September
-      case 'winter': return 11; // December
-    }
+    const hasSpeciesData = Boolean(species?.care?.watering);
+    return {
+      plant_id: plant.id,
+      plant_nickname: plant.nickname,
+      current_watering_days: suggestion.currentDays,
+      suggested_days: suggestion.suggestedDays,
+      growing_season_days: suggestion.growingSeasonDays,
+      confidence: hasSpeciesData ? 'high' : 'medium',
+      reasoning: [suggestion.reasoning],
+      based_on: hasSpeciesData ? 'species' : 'typical_houseplant',
+    };
   }
 
   /**
    * Save a seasonal schedule to the database
+   *
+   * @param growingSeasonDays - the suggestion's anchor; omit when the user picked the number
    */
   async saveSeasonalSchedule(
     plantId: string,
     season: Season,
     wateringDays: number,
     weatherConditions: WeatherData,
-    userModified: boolean = false
+    growingSeasonDays?: number
   ): Promise<void> {
     try {
-      const currentYear = new Date().getFullYear();
-
+      const { hemisphere } = resolveHemisphereFromEnvironment();
       const scheduleData: PlantSeasonalScheduleInsert = {
         plant_id: plantId,
         season,
         watering_days: wateringDays,
-        year: currentYear,
+        year: getSeasonYear(season, new Date(), hemisphere),
         weather_conditions: {
           temperature: weatherConditions.current_temp_celsius,
           humidity: weatherConditions.current_humidity_percent,
           daylight_hours: weatherConditions.daylight_hours,
           season: weatherConditions.season
         },
-        user_modified: userModified,
+        user_modified: growingSeasonDays === undefined,
         applied_at: new Date().toISOString()
       };
 
@@ -381,10 +135,20 @@ class ScheduleVersioningService {
       if (error) throw error;
 
       // Also update the plant's current watering schedule
+      const { data: plant, error: fetchError } = await supabase
+        .from('user_plants')
+        .select('plant_type, suggested_watering_days, growing_season_days, schedule_season, schedule_changed_at, created_at')
+        .eq('id', plantId)
+        .single();
+      if (fetchError) throw fetchError;
+      const species = getPlantSummary(plant.plant_type);
+
       const { error: plantError } = await supabase
         .from('user_plants')
         .update({
-          suggested_watering_days: wateringDays,
+          ...(growingSeasonDays === undefined
+            ? chosenSchedule(species, wateringDays, season, readSchedule(plant, species, hemisphere))
+            : seasonalSchedule(species, growingSeasonDays, season)),
           last_schedule_review: new Date().toISOString()
         })
         .eq('id', plantId);
@@ -439,34 +203,6 @@ class ScheduleVersioningService {
     } catch (error) {
       console.error('Error getting user seasonal schedules:', error);
       throw error;
-    }
-  }
-
-  /**
-   * Check if a plant needs seasonal review
-   */
-  async needsSeasonalReview(
-    plantId: string,
-    currentSeason: Season,
-    currentYear: number
-  ): Promise<boolean> {
-    try {
-      // Check if there's already a schedule for this season/year
-      const { data: existingSchedule, error } = await supabase
-        .from('plant_seasonal_schedules')
-        .select('id')
-        .eq('plant_id', plantId)
-        .eq('season', currentSeason)
-        .eq('year', currentYear)
-        .single();
-
-      if (error && error.code !== 'PGRST116') throw error; // PGRST116 is "not found"
-
-      // If no schedule exists for this season/year, needs review
-      return !existingSchedule;
-    } catch (error) {
-      console.error('Error checking if plant needs review:', error);
-      return false;
     }
   }
 

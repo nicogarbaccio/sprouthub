@@ -3,6 +3,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Brain } from "lucide-react";
 import ImageUpload from "@/components/ui/image-upload";
+import { getPlantSummary } from "@/data/plantSummaries";
 import { ROOM_OPTIONS, NO_ROOM_VALUE } from "@/utils/rooms";
 import { SmartWateringWizard } from "@/components/SmartWateringWizard";
 import { HouseholdSelector, RoomSelector, WateringScheduleSection } from "@/components/add-plant";
@@ -19,6 +20,8 @@ interface PlantDetailsFormProps {
   setRoom: (value: string) => void;
   suggestedWateringDays: number;
   setSuggestedWateringDays: (value: number) => void;
+  /** The saved plant's growing-season interval, where the wizard starts for a custom plant */
+  growingSeasonDays: number;
   isOutdoorPlant?: boolean;
   setIsOutdoorPlant?: (value: boolean) => void;
   householdId?: string;
@@ -40,6 +43,7 @@ const PlantDetailsForm = ({
   setRoom,
   suggestedWateringDays,
   setSuggestedWateringDays,
+  growingSeasonDays,
   isOutdoorPlant = false,
   setIsOutdoorPlant,
   householdId = "",
@@ -51,6 +55,7 @@ const PlantDetailsForm = ({
   const [isCustomRoom, setIsCustomRoom] = useState(false);
   const [customRoom, setCustomRoom] = useState("");
   const [isSmartWizardOpen, setIsSmartWizardOpen] = useState(false);
+  const species = getPlantSummary(plantType);
 
   // A saved room that isn't one of the presets opens in custom mode. Only switches it on:
   // picking a preset chip turns custom mode off itself, and an empty custom name mustn't.
@@ -176,7 +181,8 @@ const PlantDetailsForm = ({
           setSuggestedWateringDays(days);
           setIsSmartWizardOpen(false);
         }}
-        baseDays={suggestedWateringDays}
+        baseDays={species?.suggestedWateringDays ?? Math.round(growingSeasonDays)}
+        species={species}
         plantName={nickname || plantType || "your plant"}
       />
     </div>

@@ -33,6 +33,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { plantToast, wateringToast, utilityToast } from "@/utils/notifications/toast";
 import { NO_ROOM_VALUE } from "@/utils/rooms";
 import { isPostponementRecord } from "@/utils/watering/notesPrefixes";
+import { editedSchedule } from "@/utils/watering/saveSchedule";
 import PlantDetailsForm from "./edit-plant/PlantDetailsForm";
 import WateringRecordForm from "./edit-plant/WateringRecordForm";
 import WateringRecordsList from "./edit-plant/WateringRecordsList";
@@ -49,6 +50,9 @@ import {
   AlertDialogAction,
   AlertDialogCancel,
 } from "@/components/ui/alert-dialog";
+import { getPlantSummary } from "@/data/plantSummaries";
+import { resolveHemisphereFromEnvironment } from "@/utils/season";
+import { readSchedule } from "@/utils/watering/seasonalInterval";
 import { useHouseholds } from "@/hooks/useHouseholds";
 import { useAuth } from "@/contexts/AuthContext";
 import type { UserPlant } from "@/data/types";
@@ -196,7 +200,10 @@ const EditPlantDialog = ({
         plant_type: plantType,
         image: image || null,
         room: roomToSave,
-        suggested_watering_days: suggestedWateringDays,
+        // Another species has other seasonal ratios, so the schedule is rebuilt for it too
+        ...((suggestedWateringDays !== originalValues.suggestedWateringDays ||
+          plantType !== originalValues.plantType) &&
+          editedSchedule(plant, suggestedWateringDays, plantType)),
         is_outdoor_plant: isOutdoorPlant,
         household_id: householdId || null,
         alternative_names: alternativeNames,
@@ -448,6 +455,12 @@ const EditPlantDialog = ({
                 setRoom={setRoom}
                 suggestedWateringDays={suggestedWateringDays}
                 setSuggestedWateringDays={setSuggestedWateringDays}
+                growingSeasonDays={
+                  plant
+                    ? readSchedule(plant, getPlantSummary(plant.plant_type), resolveHemisphereFromEnvironment().hemisphere)
+                        .growingSeasonDays
+                    : suggestedWateringDays
+                }
                 isOutdoorPlant={isOutdoorPlant}
                 setIsOutdoorPlant={setIsOutdoorPlant}
                 householdId={householdId}

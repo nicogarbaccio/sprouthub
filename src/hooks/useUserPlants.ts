@@ -33,6 +33,9 @@ export interface UserPlant {
   image_source?: string;
   room?: string;
   suggested_watering_days?: number;
+  // What suggested_watering_days is calculated from; see utils/watering/seasonalInterval.ts
+  growing_season_days?: number | null;
+  schedule_season?: string | null;
   latest_watering?: string;
   is_outdoor_plant?: boolean;
   household_id?: string;

@@ -2,7 +2,7 @@
  * Utility functions for updating plant watering schedules
  */
 
-import { supabase } from '@/integrations/supabase/client';
+import { saveChosenSchedule } from './saveSchedule';
 import { getSeason, resolveHemisphereFromEnvironment } from '@/utils/season';
 
 export interface ScheduleUpdateResult {
@@ -28,34 +28,11 @@ export async function updatePlantWateringSchedule(
       };
     }
 
-    // Get current schedule for comparison
-    const { data: currentPlant, error: fetchError } = await supabase
-      .from('user_plants')
-      .select('suggested_watering_days')
-      .eq('id', plantId)
-      .single();
-
-    if (fetchError) {
-      console.error('Error fetching current schedule:', fetchError);
-      return {
-        success: false,
-        error: 'Failed to fetch current schedule',
-      };
-    }
-
-    const previousSchedule = currentPlant?.suggested_watering_days || 7;
-
-    // Update the schedule
-    const { error: updateError } = await supabase
-      .from('user_plants')
-      .update({
-        suggested_watering_days: newSchedule,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', plantId);
-
-    if (updateError) {
-      console.error('Error updating schedule:', updateError);
+    let previousSchedule: number;
+    try {
+      previousSchedule = (await saveChosenSchedule(plantId, newSchedule)) || 7;
+    } catch (error) {
+      console.error('Error updating schedule:', error);
       return {
         success: false,
         error: 'Failed to update watering schedule',

@@ -701,6 +701,7 @@ export type Database = {
         Row: {
           alternative_names: string[] | null
           created_at: string
+          growing_season_days: number | null
           household_id: string | null
           id: string
           image: string | null
@@ -713,6 +714,7 @@ export type Database = {
           previous_watering_days: number | null
           room: string | null
           schedule_changed_at: string | null
+          schedule_season: string | null
           suggested_watering_days: number | null
           updated_at: string
           user_id: string
@@ -721,6 +723,7 @@ export type Database = {
         Insert: {
           alternative_names?: string[] | null
           created_at?: string
+          growing_season_days?: number | null
           household_id?: string | null
           id?: string
           image?: string | null
@@ -733,6 +736,7 @@ export type Database = {
           previous_watering_days?: number | null
           room?: string | null
           schedule_changed_at?: string | null
+          schedule_season?: string | null
           suggested_watering_days?: number | null
           updated_at?: string
           user_id: string
@@ -741,6 +745,7 @@ export type Database = {
         Update: {
           alternative_names?: string[] | null
           created_at?: string
+          growing_season_days?: number | null
           household_id?: string | null
           id?: string
           image?: string | null
@@ -753,6 +758,7 @@ export type Database = {
           previous_watering_days?: number | null
           room?: string | null
           schedule_changed_at?: string | null
+          schedule_season?: string | null
           suggested_watering_days?: number | null
           updated_at?: string
           user_id?: string
@@ -873,6 +879,7 @@ export type Database = {
         Row: {
           alternative_names: string[] | null
           created_at: string | null
+          growing_season_days: number | null
           household_id: string | null
           id: string | null
           image: string | null
@@ -884,6 +891,7 @@ export type Database = {
           nickname: string | null
           plant_type: string | null
           room: string | null
+          schedule_season: string | null
           suggested_watering_days: number | null
           updated_at: string | null
           user_id: string | null

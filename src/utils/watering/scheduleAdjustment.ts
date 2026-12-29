@@ -1,85 +1,24 @@
 /**
- * Canonical seasonal and weather schedule adjustment.
+ * How current weather changes a watering interval.
  *
- * This module is the SINGLE source of truth for "what interval should this plant be on given
- * the season and the weather?".
+ * Used by the smart schedule wizard. The season's part of an interval lives in
+ * ./seasonalInterval, which weather deliberately doesn't touch: one day's reading shouldn't set
+ * a schedule that lasts three months.
  *
- * ## Why percentages rather than flat days
- *
- * Adjustments are expressed as a fraction of the plant's current interval. Flat day offsets
- * break down at the extremes of the range the app supports: a −2 day summer offset is a 66%
- * change to a 3-day fern and a 3% change to a 60-day cactus. Percentages scale with the
- * plant, which is also how the underlying biology behaves.
- *
- * The three previous implementations disagreed:
- *   - `calendarSeasonalService.getSeasonalAdjustment` — percentage, clamp 1–90
- *   - `scheduleVersioningService.calculateWeatherBasedSchedule` — flat days, then clamp 1–21
- *   - `smartSchedule` seasonal block — flat days, clamp 2–45
- *
- * ## How factors combine
- *
- * Every factor's day delta is computed from the SAME base interval and the deltas are summed.
- * Applying percentages sequentially would compound them (a −25% then a −15% is −36%, not
- * −40%), which is harder to explain to a user and makes the contribution of each factor
- * depend on evaluation order. Summing keeps each factor independently attributable, which
- * Requirement 5.3 needs.
- *
- * The 2–90 clamp is applied exactly once, at the end.
+ * Rates are fractions of the interval so they scale with the plant. Every factor's day delta is
+ * computed from the same base and summed, so each can be explained on its own, and the 2–90
+ * clamp is applied once, at the end.
  */
 
-import type { Season } from '@/utils/season';
 import type { WeatherData } from '@/services/weatherTypes';
 import { clampWateringInterval } from './bounds';
 import { formatTemperature } from '@/utils/weather/temperature';
 
 // ---------------------------------------------------------------------------
-// Seasonal model
-// ---------------------------------------------------------------------------
-
-/**
- * Base seasonal rates, as a fraction of the current interval.
- * Negative shortens the interval (water more often); positive lengthens it.
- */
-const SEASONAL_BASE_RATES: Record<Season, number> = {
-    spring: -0.15, // active growth beginning
-    summer: -0.25, // peak evapotranspiration
-    fall: 0.15,    // growth slowing
-    winter: 0.25,  // dormancy, reduced light
-};
-
-const SEASONAL_REASONING: Record<Season, string> = {
-    spring: 'Spring brings active growth and warmer temperatures, requiring more frequent watering',
-    summer: 'Summer heat and longer days increase water needs significantly',
-    fall: 'Fall brings cooler temperatures and less evaporation, so soil stays moist longer',
-    winter: 'Winter dormancy and reduced light mean plants need much less water',
-};
-
-/** Damping for drought-tolerant plants, whose needs shift less across seasons. */
-const DROUGHT_TOLERANT_MULTIPLIER = 0.6;
-/** Amplification for moisture-sensitive plants. */
-const MOISTURE_SENSITIVE_MULTIPLIER = 1.2;
-/** Amplification for outdoor plants, exposed to ambient conditions. */
-const OUTDOOR_MULTIPLIER = 1.4;
-
-function isDroughtTolerant(plantType: string): boolean {
-    const t = plantType.toLowerCase();
-    return t.includes('succulent') || t.includes('cactus') || t.includes('cacti');
-}
-
-function isMoistureSensitive(plantType: string): boolean {
-    const t = plantType.toLowerCase();
-    return t.includes('tropical') || t.includes('fern');
-}
-
-// ---------------------------------------------------------------------------
 // Weather model
 // ---------------------------------------------------------------------------
 
-/**
- * Weather factor rates, also fractions of the current interval so they scale with the plant
- * the same way seasonal rates do. Values approximate the flat offsets the old implementation
- * used at a 7-day baseline, so typical plants see broadly similar behaviour.
- */
+/** Weather factor rates, as fractions of the interval. Negative means water sooner. */
 const WEATHER_RATES = {
     heat: -0.15,        // above HEAT_THRESHOLD_C
     cold: 0.25,         // below COLD_THRESHOLD_C
@@ -118,7 +57,7 @@ const INDOOR_WEATHER_WEIGHT = 0.5;
 // Public types
 // ---------------------------------------------------------------------------
 
-export type AdjustmentFactorKind = 'season' | 'temperature' | 'humidity' | 'daylight';
+export type AdjustmentFactorKind = 'temperature' | 'humidity' | 'daylight';
 
 export interface AdjustmentFactor {
     kind: AdjustmentFactorKind;
@@ -149,59 +88,7 @@ export interface ScheduleAdjustment {
 export interface PlantAdjustmentContext {
     /** Current interval in days. */
     currentScheduleDays: number;
-    /** Plant type or category, used for drought-tolerance and moisture-sensitivity damping. */
-    plantType: string;
     isOutdoor: boolean;
-}
-
-// ---------------------------------------------------------------------------
-// Seasonal adjustment
-// ---------------------------------------------------------------------------
-
-/**
- * The seasonal factor for a plant entering a given season.
- * Exported separately so callers can show the seasonal contribution on its own.
- */
-export function getSeasonalFactor(
-    context: PlantAdjustmentContext,
-    season: Season
-): AdjustmentFactor {
-    let rate = SEASONAL_BASE_RATES[season];
-    let reason = SEASONAL_REASONING[season];
-
-    if (isDroughtTolerant(context.plantType)) {
-        rate *= DROUGHT_TOLERANT_MULTIPLIER;
-        reason += '. Drought-tolerant plants need smaller seasonal adjustments';
-    } else if (isMoistureSensitive(context.plantType)) {
-        rate *= MOISTURE_SENSITIVE_MULTIPLIER;
-        reason += '. Tropical plants are more sensitive to seasonal changes';
-    }
-
-    if (context.isOutdoor) {
-        rate *= OUTDOOR_MULTIPLIER;
-        reason += '. Outdoor plants experience more dramatic seasonal changes';
-    } else {
-        reason += '. Indoor plants need gentler adjustments';
-    }
-
-    return {
-        kind: 'season',
-        rate,
-        days: rateToDays(rate, context.currentScheduleDays),
-        reason,
-    };
-}
-
-/**
- * Converts a rate to a day delta, guaranteeing at least one day of movement when the rate is
- * non-zero. Without this, a −15% rate on a 3-day interval rounds to zero and the plant never
- * receives seasonal guidance at all.
- */
-function rateToDays(rate: number, baseDays: number): number {
-    if (rate === 0) return 0;
-    const days = Math.round(baseDays * rate);
-    if (days !== 0) return days;
-    return rate < 0 ? -1 : 1;
 }
 
 // ---------------------------------------------------------------------------
@@ -303,31 +190,13 @@ export function getWeatherFactors(
 // Combined adjustment
 // ---------------------------------------------------------------------------
 
-export interface AdjustmentOptions {
-    /** Season to adjust for. Omit to compute a weather-only adjustment. */
-    season?: Season;
-    /** Current weather. Omit or pass null to compute a season-only adjustment. */
-    weather?: WeatherData | null;
-}
-
-/**
- * Computes the suggested interval for a plant from its season and weather.
- *
- * All factor deltas are derived from the same base interval and summed, then the 2–90 clamp is
- * applied once. See the module header for why this is preferred over sequential application.
- */
+/** Computes the interval for a plant in the given weather. */
 export function calculateScheduleAdjustment(
     context: PlantAdjustmentContext,
-    options: AdjustmentOptions = {}
+    weather: WeatherData | null
 ): ScheduleAdjustment {
     const baseDays = context.currentScheduleDays;
-    const factors: AdjustmentFactor[] = [];
-
-    if (options.season) {
-        factors.push(getSeasonalFactor(context, options.season));
-    }
-
-    factors.push(...getWeatherFactors(context, options.weather ?? null));
+    const factors = getWeatherFactors(context, weather);
 
     const rawSuggested = baseDays + factors.reduce((sum, f) => sum + f.days, 0);
     const suggestedDays = clampWateringInterval(rawSuggested);

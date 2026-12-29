@@ -152,7 +152,7 @@ const Dashboard = () => {
 
   // Calendar-based seasonal notifications (works without weather data)
   const {
-    upcomingChange: calendarSeasonChange,
+    review: calendarSeasonReview,
     shouldShowNotification: shouldShowCalendarNotification,
     plantSuggestions: calendarPlantSuggestions,
     isLoading: isCalendarSuggestionsLoading,
@@ -218,18 +218,30 @@ const Dashboard = () => {
     migrateLocalToDatabase();
   }, [migrateLocalToDatabase]);
 
+  // Plants in a seasonal review on screen. Their care tips wait until it's settled, so a plant
+  // is never offered two different schedules at once.
+  const plantsInSeasonalReview = useMemo(
+    () =>
+      new Set([
+        ...(shouldShowReview && pendingTransition ? suggestions.map((s) => s.plant_id) : []),
+        ...(shouldShowCalendarNotification ? calendarPlantSuggestions.map((s) => s.plantId) : []),
+      ]),
+    [shouldShowReview, pendingTransition, suggestions, shouldShowCalendarNotification, calendarPlantSuggestions]
+  );
+
   // Filter out dismissed suggestions - only after dismissed suggestions are loaded
   const activePlantsWithSuggestions = useMemo(() => {
     if (!isDismissedSuggestionsLoaded) {
       return []; // Return empty array until dismissed suggestions are loaded
     }
     return plantsWithSuggestions.filter(
-      (plant) => !dismissedSuggestions.has(plant.plantId)
+      (plant) => !dismissedSuggestions.has(plant.plantId) && !plantsInSeasonalReview.has(plant.plantId)
     );
   }, [
     plantsWithSuggestions,
     dismissedSuggestions,
     isDismissedSuggestionsLoaded,
+    plantsInSeasonalReview,
   ]);
 
   // Only gate the skeleton on plant data — profile is only used for the
@@ -387,18 +399,12 @@ const Dashboard = () => {
   );
 
   // Check if we should show the smart suggestions banner - only after dismissed suggestions are loaded
-  // Hide smart suggestions when seasonal banners are active — seasonal takes priority
-  const hasActiveSeasonalBanner =
-    (shouldShowReview && pendingTransition && suggestions.length > 0) ||
-    (shouldShowCalendarNotification && calendarSeasonChange && calendarPlantSuggestions.length > 0);
-
   const shouldShowSmartSuggestionsBanner = useMemo(() => {
     return (
       isDismissedSuggestionsLoaded &&
-      activePlantsWithSuggestions.length > 0 &&
-      !hasActiveSeasonalBanner
+      activePlantsWithSuggestions.length > 0
     );
-  }, [isDismissedSuggestionsLoaded, activePlantsWithSuggestions, hasActiveSeasonalBanner]);
+  }, [isDismissedSuggestionsLoaded, activePlantsWithSuggestions]);
 
   const handleQuickWater = (plantId: string, plantName: string) => {
     const plant = plants.find((p) => p.id === plantId);
@@ -674,13 +680,13 @@ const Dashboard = () => {
 
         {/* Calendar-based Seasonal Notification (works without weather) */}
         {shouldShowCalendarNotification &&
-          calendarSeasonChange &&
+          calendarSeasonReview &&
           calendarPlantSuggestions.length > 0 &&
           !shouldShowReview && (
             <LateBanner>
               <div data-testid="calendar-seasonal-banner">
                 <CalendarSeasonalBanner
-                  upcomingChange={calendarSeasonChange}
+                  review={calendarSeasonReview}
                   plantCount={calendarPlantSuggestions.length}
                   onReviewClick={() => calendarSeasonalDialog.open()}
                   onDismiss={dismissCalendarNotification}
@@ -897,7 +903,7 @@ const Dashboard = () => {
           onCustomizeSchedule={customizeSchedule}
           hasUnappliedSuggestions={hasUnappliedSuggestions}
           // CalendarSeasonalDialog
-          calendarSeasonChange={calendarSeasonChange}
+          calendarSeasonReview={calendarSeasonReview}
           calendarSeasonalDialogOpen={calendarSeasonalDialog.isOpen}
           onCalendarSeasonalDialogClose={() => calendarSeasonalDialog.close()}
           calendarPlantSuggestions={calendarPlantSuggestions}

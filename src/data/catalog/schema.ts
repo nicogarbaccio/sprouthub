@@ -31,7 +31,10 @@ export const sourceSchema = z.object({
 export const lightLevelSchema = z.enum(['low', 'medium', 'bright_indirect', 'direct']);
 
 export const wateringCareSchema = z.object({
-  /** Days between waterings in fall/winter. The growing-season interval is suggestedWateringDays. */
+  /**
+   * Days between waterings in winter. The growing-season interval is suggestedWateringDays, and
+   * the app puts fall between the two.
+   */
   dormantSeasonDays: z.number().int().positive(),
   /** How much of the pot's soil should dry out before watering */
   dryness: z.enum(['keep_moist', 'top_quarter', 'top_half', 'fully_dry']),

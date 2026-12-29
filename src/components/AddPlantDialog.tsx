@@ -23,6 +23,22 @@ import {
   PlantNotesAndOptions,
 } from "@/components/add-plant";
 import type { PlantData, AddPlantFormData } from "@/components/add-plant";
+import { getPlantSummary, type PlantSummary } from "@/data/plantSummaries";
+import { getSeason, resolveHemisphereFromEnvironment } from "@/utils/season";
+import { intervalForSeason } from "@/utils/watering/seasonalInterval";
+
+const currentSeason = () => getSeason(new Date(), resolveHemisphereFromEnvironment().hemisphere);
+
+/** "Suggested for Snake Plant in winter: every 42 days (21 in spring and summer), low light." */
+function describeSuggestion(plant: PlantSummary): string {
+  const season = currentSeason();
+  const growing = plant.suggestedWateringDays;
+  const days = intervalForSeason(plant, growing, season);
+  const light = plant.lightRequirement.toLowerCase();
+  return days === growing
+    ? `Suggested for ${plant.name}: every ${days} days, ${light}.`
+    : `Suggested for ${plant.name} in ${season}: every ${days} days (${growing} in spring and summer), ${light}.`;
+}
 
 interface AddPlantDialogProps {
   isOpen: boolean;
@@ -72,7 +88,11 @@ const AddPlantDialog = ({
           plant_type: plantData.name,
           image: plantData.image,
           room: NO_ROOM_VALUE,
-          watering_schedule_days: plantData.suggestedWateringDays || 7,
+          watering_schedule_days: intervalForSeason(
+            getPlantSummary(plantData.name),
+            plantData.suggestedWateringDays || 7,
+            currentSeason()
+          ),
           notes: `Botanical name: ${plantData.botanicalName}\nWatering: ${plantData.wateringFrequency}\nLight: ${plantData.lightRequirement}\nCare level: ${plantData.careLevel}`,
           is_outdoor_plant: false,
           household_id: defaultHouseholdId || "",
@@ -152,7 +172,7 @@ const AddPlantDialog = ({
     }));
 
     if (selectedPlant?.suggestedWateringDays) {
-      applyWateringDays(selectedPlant.suggestedWateringDays);
+      applyWateringDays(intervalForSeason(selectedPlant, selectedPlant.suggestedWateringDays, currentSeason()));
     }
 
     setIsCustomPlantType(false);
@@ -269,7 +289,7 @@ const AddPlantDialog = ({
             <div className="flex items-start justify-between gap-3 mt-2.5 px-1.5">
               <p className="text-[13px] text-muted-foreground leading-snug">
                 {catalogMatch
-                  ? `Suggested for ${catalogMatch.name}: every ${catalogMatch.suggestedWateringDays} days, ${catalogMatch.lightRequirement.toLowerCase()}.`
+                  ? describeSuggestion(catalogMatch)
                   : "Not sure how often? Let us work it out."}
               </p>
               <button
@@ -345,7 +365,8 @@ const AddPlantDialog = ({
             applyWateringDays(days);
             setIsSmartWizardOpen(false);
           }}
-          baseDays={plantData?.suggestedWateringDays || 7}
+          baseDays={catalogMatch?.suggestedWateringDays ?? plantData?.suggestedWateringDays ?? 7}
+          species={catalogMatch}
           plantName={formData.nickname || plantData?.name || "your plant"}
         />
       </DialogContent>

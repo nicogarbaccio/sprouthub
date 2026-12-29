@@ -3,6 +3,7 @@ import { Season } from "@/services/seasonalDetectionService";
 import { ScheduleReviewSheet } from "@/components/seasonal/ScheduleReviewSheet";
 import { SEASON_TILE } from "@/components/dashboard/HomeBanner";
 import { SEASON_ICONS } from "@/components/SeasonalReviewBanner";
+import { MAX_WATERING_DAYS } from "@/utils/watering/bounds";
 import { capitalize } from "@/lib/utils";
 
 interface SeasonalReviewDialogProps {
@@ -40,7 +41,7 @@ export function SeasonalReviewDialog({
       title={`${capitalize(season)} schedule review`}
       description="Suggestions based on weather patterns and your care history"
       isLoading={isLoading}
-      maxCustomDays={30}
+      maxCustomDays={MAX_WATERING_DAYS}
       onApply={(plantId, days, custom) => (custom ? onCustomize(plantId, days) : onApplySuggestion(plantId, days))}
       onApplyAll={onApplyAll}
       items={suggestions.map((s) => ({
@@ -50,9 +51,6 @@ export function SeasonalReviewDialog({
         suggestedDays: s.suggested_days,
         reasoning: s.reasoning,
         tags: [`${capitalize(s.confidence)} confidence`, capitalize(s.based_on.replace(/_/g, " "))],
-        note: s.previous_schedule
-          ? `Last year: ${s.previous_schedule.days} days (${s.previous_schedule.performance} performance)`
-          : undefined,
         applied: appliedSuggestions.has(s.plant_id) ? {} : false,
       }))}
     />

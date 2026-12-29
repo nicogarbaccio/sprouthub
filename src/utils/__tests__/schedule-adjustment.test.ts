@@ -1,14 +1,11 @@
 /**
- * Tests for the canonical seasonal and weather schedule adjustment model.
- *
- * These cover the two properties that the three previous implementations got wrong:
- * proportional scaling across the full interval range, and composing weather factors.
+ * Tests for how current weather changes an interval: factors compose, scale with the plant and
+ * stay bounded. The seasonal part is covered in seasonal-interval.test.ts.
  */
 
 import { describe, it, expect } from 'vitest';
 import {
     calculateScheduleAdjustment,
-    getSeasonalFactor,
     getWeatherFactors,
     type PlantAdjustmentContext,
 } from '../watering/scheduleAdjustment';
@@ -22,7 +19,6 @@ import type { WeatherData } from '@/services/weatherTypes';
 function context(overrides: Partial<PlantAdjustmentContext> = {}): PlantAdjustmentContext {
     return {
         currentScheduleDays: 7,
-        plantType: 'Monstera',
         isOutdoor: false,
         ...overrides,
     };
@@ -40,57 +36,6 @@ function weather(overrides: Partial<WeatherData> = {}): WeatherData {
         ...overrides,
     };
 }
-
-describe('getSeasonalFactor', () => {
-    it('shortens the interval in summer and lengthens it in winter', () => {
-        const summer = getSeasonalFactor(context(), 'summer');
-        const winter = getSeasonalFactor(context(), 'winter');
-
-        expect(summer.days).toBeLessThan(0);
-        expect(winter.days).toBeGreaterThan(0);
-    });
-
-    it('scales proportionally with the interval', () => {
-        // The core reason for choosing percentages: a short-interval and a long-interval plant
-        // must receive proportionally comparable adjustments, not identical day offsets.
-        const shortPlant = getSeasonalFactor(context({ currentScheduleDays: 4 }), 'winter');
-        const longPlant = getSeasonalFactor(context({ currentScheduleDays: 60 }), 'winter');
-
-        expect(Math.abs(longPlant.days)).toBeGreaterThan(Math.abs(shortPlant.days) * 5);
-
-        // Both land near the same fraction of their own interval.
-        expect(shortPlant.rate).toBeCloseTo(longPlant.rate, 5);
-    });
-
-    it('guarantees at least one day of movement on short intervals', () => {
-        // A -15% rate on a 3-day interval rounds to zero. Without a floor the plant would never
-        // receive seasonal guidance at all.
-        const factor = getSeasonalFactor(context({ currentScheduleDays: 3 }), 'spring');
-
-        expect(factor.days).toBe(-1);
-    });
-
-    it('damps the adjustment for drought-tolerant plants', () => {
-        const cactus = getSeasonalFactor(context({ plantType: 'Barrel Cactus' }), 'winter');
-        const typical = getSeasonalFactor(context({ plantType: 'Monstera' }), 'winter');
-
-        expect(Math.abs(cactus.rate)).toBeLessThan(Math.abs(typical.rate));
-    });
-
-    it('amplifies the adjustment for moisture-sensitive plants', () => {
-        const fern = getSeasonalFactor(context({ plantType: 'Boston Fern' }), 'winter');
-        const typical = getSeasonalFactor(context({ plantType: 'Monstera' }), 'winter');
-
-        expect(Math.abs(fern.rate)).toBeGreaterThan(Math.abs(typical.rate));
-    });
-
-    it('amplifies the adjustment for outdoor plants', () => {
-        const outdoor = getSeasonalFactor(context({ isOutdoor: true }), 'winter');
-        const indoor = getSeasonalFactor(context({ isOutdoor: false }), 'winter');
-
-        expect(Math.abs(outdoor.rate)).toBeGreaterThan(Math.abs(indoor.rate));
-    });
-});
 
 describe('getWeatherFactors', () => {
     it('returns nothing when conditions are normal', () => {
@@ -194,57 +139,31 @@ describe('clampWateringInterval', () => {
 });
 
 describe('calculateScheduleAdjustment', () => {
-    it('sums seasonal and weather deltas from the same base interval', () => {
-        const ctx = context({ currentScheduleDays: 20, isOutdoor: true });
-
-        const seasonOnly = calculateScheduleAdjustment(ctx, { season: 'winter' });
-        const combined = calculateScheduleAdjustment(ctx, {
-            season: 'winter',
-            weather: weather({ current_temp_celsius: 2 }),
-        });
-
-        // Cold weather pushes the same direction as winter, so the combined result extends further.
-        expect(combined.suggestedDays).toBeGreaterThan(seasonOnly.suggestedDays);
-    });
-
     it('reports the base interval, each factor, and the final interval', () => {
-        const result = calculateScheduleAdjustment(context({ currentScheduleDays: 14 }), {
-            season: 'summer',
-            weather: weather({ current_temp_celsius: 32 }),
-        });
-
-        expect(result.baseDays).toBe(14);
-        expect(result.factors.length).toBeGreaterThanOrEqual(2);
-        expect(result.reasoning.length).toBe(result.factors.length);
-        expect(result.suggestedDays).toBe(14 + result.adjustmentDays);
-    });
-
-    it('lets a long-interval plant be extended past the old 45-day ceiling', () => {
-        // Lithops ships at exactly 45 days in the catalog. Under the previous 2-45 clamp its
-        // winter suggestion was clamped straight back to 45, so the app could never advise
-        // reducing winter watering for its most overwatering-sensitive plant.
         const result = calculateScheduleAdjustment(
-            context({ currentScheduleDays: 45, plantType: 'Lithops succulent' }),
-            { season: 'winter' }
+            context({ currentScheduleDays: 14, isOutdoor: true }),
+            weather({ current_temp_celsius: 32, current_humidity_percent: 15 })
         );
 
-        expect(result.suggestedDays).toBeGreaterThan(45);
-        expect(result.suggestedDays).toBeLessThanOrEqual(MAX_WATERING_DAYS);
-        expect(result.direction).toBe('increase');
+        expect(result.baseDays).toBe(14);
+        expect(result.factors).toHaveLength(2);
+        expect(result.reasoning).toHaveLength(2);
+        expect(result.suggestedDays).toBe(14 + result.adjustmentDays);
+        expect(result.direction).toBe('decrease');
     });
 
     it('clamps only once, at the end', () => {
         const result = calculateScheduleAdjustment(
             context({ currentScheduleDays: MAX_WATERING_DAYS, isOutdoor: true }),
-            { season: 'winter', weather: weather({ current_temp_celsius: 2 }) }
+            weather({ current_temp_celsius: 2 })
         );
 
         expect(result.suggestedDays).toBe(MAX_WATERING_DAYS);
         expect(result.wasClamped).toBe(true);
     });
 
-    it('reports maintain when nothing changes', () => {
-        const result = calculateScheduleAdjustment(context(), {});
+    it('reports maintain without weather', () => {
+        const result = calculateScheduleAdjustment(context(), null);
 
         expect(result.adjustmentDays).toBe(0);
         expect(result.direction).toBe('maintain');
@@ -252,43 +171,17 @@ describe('calculateScheduleAdjustment', () => {
     });
 
     it('never suggests an interval outside the bounds', () => {
-        const seasons = ['spring', 'summer', 'fall', 'winter'] as const;
-        const intervals = [2, 3, 7, 21, 45, 90];
-
-        for (const season of seasons) {
-            for (const days of intervals) {
-                for (const isOutdoor of [true, false]) {
-                    const result = calculateScheduleAdjustment(
+        for (const days of [2, 3, 7, 21, 45, 90]) {
+            for (const isOutdoor of [true, false]) {
+                for (const temp of [2, 35]) {
+                    const { suggestedDays } = calculateScheduleAdjustment(
                         context({ currentScheduleDays: days, isOutdoor }),
-                        { season, weather: weather({ current_temp_celsius: 35 }) }
+                        weather({ current_temp_celsius: temp })
                     );
-
-                    expect(result.suggestedDays).toBeGreaterThanOrEqual(MIN_WATERING_DAYS);
-                    expect(result.suggestedDays).toBeLessThanOrEqual(MAX_WATERING_DAYS);
+                    expect(suggestedDays).toBeGreaterThanOrEqual(MIN_WATERING_DAYS);
+                    expect(suggestedDays).toBeLessThanOrEqual(MAX_WATERING_DAYS);
                 }
             }
-        }
-    });
-});
-
-describe('no regression for typical northern indoor plants', () => {
-    it('keeps seasonal suggestions within a day of the previous percentage model', () => {
-        // The previous percentage path used the same base rates and multipliers, so a typical
-        // indoor plant should be unchanged. Expected values computed from those rates:
-        //   7 days, indoor, no plant-type modifier
-        const expected: Record<string, number> = {
-            spring: -1, // round(7 * -0.15) = -1
-            summer: -2, // round(7 * -0.25) = -2
-            fall: 1,    // round(7 * 0.15)  = 1
-            winter: 2,  // round(7 * 0.25)  = 2
-        };
-
-        for (const [season, days] of Object.entries(expected)) {
-            const factor = getSeasonalFactor(
-                context({ currentScheduleDays: 7 }),
-                season as 'spring' | 'summer' | 'fall' | 'winter'
-            );
-            expect(Math.abs(factor.days - days)).toBeLessThanOrEqual(1);
         }
     });
 });

@@ -1,161 +1,84 @@
 /**
- * Calendar-based seasonal notifications.
+ * Seasonal schedule suggestions, by the calendar.
  *
- * This service handles the *notification* concerns of seasonal change: when to surface a
- * banner, how to describe the upcoming season, and what guidance copy to show.
- *
- * It no longer implements season detection or schedule adjustment. Those now live in
- * `@/utils/season` and `@/utils/watering/scheduleAdjustment` respectively, so that the
- * watering wizard, the weather-based suggestion path, and the fertilization gate all resolve
- * through the same logic instead of three competing copies.
+ * Decides which plants should move to a season's interval and explains why. The numbers come
+ * from `@/utils/watering/seasonalInterval`; the weather-based review uses this too, so both give
+ * the same suggestion for a plant.
  */
 
+import type { Hemisphere, Season } from '@/utils/season';
 import {
-  getSeason,
-  getNextSeasonChange,
-  resolveHemisphere,
-  formatSeasonName,
-  type Season,
-} from '@/utils/season';
-import {
-  calculateScheduleAdjustment,
-  type PlantAdjustmentContext,
-} from '@/utils/watering/scheduleAdjustment';
-
-export type { Season };
-
-export interface UpcomingSeasonChange {
-  currentSeason: Season;
-  nextSeason: Season;
-  changeDate: Date;
-  daysUntilChange: number;
-  shouldNotify: boolean; // True if within notification window
-}
+  intervalForSeason,
+  isRestSeason,
+  readSchedule,
+  seasonRatio,
+  type SpeciesSchedule,
+  type StoredSchedule,
+} from '@/utils/watering/seasonalInterval';
+import { calculateWateringSchedule } from '@/utils/watering/schedule';
 
 export interface SeasonalAdjustmentSuggestion {
-  season: Season;
-  adjustmentDays: number;
-  direction: 'increase' | 'decrease' | 'maintain';
+  currentDays: number;
+  suggestedDays: number;
+  /** Kept as is when the suggestion is accepted, so later seasons don't build on this one */
+  growingSeasonDays: number;
   reasoning: string;
 }
 
-class CalendarSeasonalService {
-  // Number of days before season change to show notification
-  private readonly NOTIFICATION_WINDOW_DAYS = 7;
-
-  /**
-   * Get the current calendar-based season for a given latitude.
-   *
-   * Thin wrapper over the canonical season module, kept so existing latitude-based callers
-   * keep working. New code should call `getSeason` or `getSeasonForLocation` from
-   * `@/utils/season` directly, since those accept a resolved hemisphere and therefore cannot
-   * silently assume northern.
-   */
-  getCurrentSeason(latitude: number, date: Date = new Date()): Season {
-    const { hemisphere } = resolveHemisphere({ latitude });
-    return getSeason(date, hemisphere);
-  }
-
-  /**
-   * Check if there's an upcoming season change within the notification window
-   */
-  checkUpcomingSeasonChange(
-    latitude: number,
-    currentDate: Date = new Date()
-  ): UpcomingSeasonChange | null {
-    const { hemisphere } = resolveHemisphere({ latitude });
-    const currentSeason = getSeason(currentDate, hemisphere);
-    const { date: changeDate, season: nextSeason } = getNextSeasonChange(
-      currentDate,
-      hemisphere
-    );
-
-    const daysUntilChange = Math.ceil(
-      (changeDate.getTime() - currentDate.getTime()) / (1000 * 60 * 60 * 24)
-    );
-    const shouldNotify =
-      daysUntilChange > 0 && daysUntilChange <= this.NOTIFICATION_WINDOW_DAYS;
-
-    return {
-      currentSeason,
-      nextSeason,
-      changeDate,
-      daysUntilChange,
-      shouldNotify,
-    };
-  }
-
-  /**
-   * Get a seasonal adjustment suggestion for a plant.
-   *
-   * Delegates to the canonical percentage-based model. See
-   * `@/utils/watering/scheduleAdjustment` for why adjustments are proportional rather than
-   * flat day offsets, and for the shared 2–90 day clamp.
-   */
-  getSeasonalAdjustment(
-    currentScheduleDays: number,
-    targetSeason: Season,
-    plantType: string,
-    isOutdoor: boolean
-  ): SeasonalAdjustmentSuggestion {
-    const context: PlantAdjustmentContext = {
-      currentScheduleDays,
-      plantType,
-      isOutdoor,
-    };
-
-    const result = calculateScheduleAdjustment(context, { season: targetSeason });
-
-    return {
-      season: targetSeason,
-      adjustmentDays: result.adjustmentDays,
-      direction: result.direction,
-      // The seasonal factor is the only one requested here, so its reason is the whole story.
-      reasoning: result.reasoning.join('. '),
-    };
-  }
-
-  /**
-   * Get a user-friendly description of the season change
-   */
-  getSeasonChangeDescription(nextSeason: Season, daysUntilChange: number): string {
-    const seasonEmoji: Record<Season, string> = {
-      spring: '🌸',
-      summer: '☀️',
-      fall: '🍂',
-      winter: '❄️',
-    };
-
-    const seasonName = formatSeasonName(nextSeason);
-    const emoji = seasonEmoji[nextSeason];
-
-    if (daysUntilChange === 0) {
-      return `${emoji} ${seasonName} begins today!`;
-    } else if (daysUntilChange === 1) {
-      return `${emoji} ${seasonName} starts tomorrow`;
-    } else {
-      return `${emoji} ${seasonName} starts in ${daysUntilChange} days`;
-    }
-  }
-
-  /**
-   * Get general seasonal watering guidance
-   */
-  getSeasonalGuidance(season: Season): string {
-    const guidance: Record<Season, string> = {
-      spring:
-        'As we transition to spring, most plants need more frequent watering due to active growth and warming temperatures.',
-      summer:
-        'Summer heat and longer daylight hours mean most plants need much more frequent watering.',
-      fall: 'As we transition to fall, most plants need less frequent watering as temperatures cool and growth slows.',
-      winter:
-        'Winter dormancy and reduced light mean most plants need much less frequent watering.',
-    };
-
-    return guidance[season];
-  }
+export interface SeasonalSuggestionInput {
+  plant: StoredSchedule & { watering_paused_until?: string | null };
+  /** Catalog plant; undefined for a custom one */
+  species: (SpeciesSchedule & { name: string }) | undefined;
+  season: Season;
+  hemisphere: Hemisphere;
+  /** The plant's most recently applied `plant_seasonal_schedules` row */
+  lastSeasonal?: { season: string; watering_days: number } | null;
+  now?: Date;
 }
 
-// Export singleton instance
-export const calendarSeasonalService = new CalendarSeasonalService();
-export default calendarSeasonalService;
+/**
+ * The change a plant needs for a season, or null when it needs none: it's already on that
+ * season's schedule, the interval is the same, or it rests and its reminders are paused instead.
+ */
+export function getSeasonalSuggestion({
+  plant,
+  species,
+  season,
+  hemisphere,
+  lastSeasonal,
+  now = new Date(),
+}: SeasonalSuggestionInput): SeasonalAdjustmentSuggestion | null {
+  if (isRestSeason(species, season) || calculateWateringSchedule(plant, { now }).isResting) return null;
+
+  const schedule = readSchedule(plant, species, hemisphere, lastSeasonal, now);
+  if (schedule.season === season) return null;
+
+  const suggestedDays = intervalForSeason(species, schedule.growingSeasonDays, season);
+  if (suggestedDays === schedule.days) return null;
+
+  return {
+    currentDays: schedule.days,
+    suggestedDays,
+    growingSeasonDays: schedule.growingSeasonDays,
+    reasoning: explain(species, schedule.growingSeasonDays, season),
+  };
+}
+
+function explain(
+  species: SeasonalSuggestionInput['species'],
+  growingSeasonDays: number,
+  season: Season
+): string {
+  if (seasonRatio(species, season) === 1) {
+    return 'Growth picks up with longer days, so the soil dries out sooner. Check that it has started to dry before the first few waterings.';
+  }
+  const growing = Math.round(growingSeasonDays);
+  const basis = `every ${growing} days in spring and summer`;
+  const slowing =
+    season === 'fall'
+      ? 'Growth slows as the days shorten, so the soil stays moist longer.'
+      : 'With less light the plant barely grows and drinks little, so wet soil can rot its roots.';
+  return species?.care?.watering
+    ? `${slowing} Based on what ${species.name} needs, from ${basis}.`
+    : `${slowing} A typical change for houseplants, from ${basis}.`;
+}

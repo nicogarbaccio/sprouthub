@@ -1,19 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import { calculateSmartWateringSchedule, type WateringFactors } from '../watering/smartSchedule';
-import { getSeasonalFactor } from '../watering/scheduleAdjustment';
+import { getPlantSummary } from '@/data/plantSummaries';
+import { intervalForSeason } from '../watering/seasonalInterval';
 import { MIN_WATERING_DAYS } from '../watering/bounds';
 
 /**
- * These tests previously asserted hardcoded totals against a spring baseline that produced no
- * seasonal adjustment. That baseline no longer exists: the wizard now delegates its seasonal
- * component to the canonical percentage model, under which every season moves the interval.
- * The wizard used to be the odd one out — it treated spring as neutral while the seasonal
- * banner applied -15% for the same plant on the same day.
- *
- * Environmental factors (size, light, temperature, humidity, care style, soil) are still flat
- * day offsets, because they describe the plant's fixed setting rather than a seasonal or
- * weather condition. Those assertions are expressed relative to a computed baseline so they
- * stay meaningful if the seasonal rates are ever retuned.
+ * The wizard starts from the growing-season interval and applies the same seasonal ratio as the
+ * seasonal review, plus flat day offsets for the plant's fixed setting (size, light, soil...).
+ * The offsets are asserted relative to a computed baseline.
  */
 
 const BASE_DAYS = 7;
@@ -28,14 +22,6 @@ const baseFactors: WateringFactors = {
   soilType: 'regular',
 };
 
-/** Seasonal day delta the wizard will apply for a given season at BASE_DAYS. */
-function seasonalDelta(season: WateringFactors['season'], baseDays = BASE_DAYS): number {
-  return getSeasonalFactor(
-    { currentScheduleDays: baseDays, plantType: '', isOutdoor: false },
-    season
-  ).days;
-}
-
 /** Result for the all-neutral environmental case in a given season. */
 function baseline(season: WateringFactors['season'] = 'spring') {
   return calculateSmartWateringSchedule(BASE_DAYS, { ...baseFactors, season });
@@ -43,51 +29,27 @@ function baseline(season: WateringFactors['season'] = 'spring') {
 
 describe('smartWateringSchedule', () => {
   describe('seasonal component', () => {
-    it('applies the canonical seasonal adjustment rather than a flat offset table', () => {
+    it('recommends what the seasonal review would for a typical setting', () => {
+      const snakePlant = getPlantSummary('Snake Plant')!;
       for (const season of ['spring', 'summer', 'fall', 'winter'] as const) {
-        const result = calculateSmartWateringSchedule(BASE_DAYS, { ...baseFactors, season });
-
-        expect(result.totalAdjustment).toBe(seasonalDelta(season));
-        expect(result.recommendedDays).toBe(BASE_DAYS + seasonalDelta(season));
+        expect(baseline(season).recommendedDays).toBe(intervalForSeason(undefined, BASE_DAYS, season));
+        expect(
+          calculateSmartWateringSchedule(21, { ...baseFactors, season }, snakePlant).recommendedDays
+        ).toBe(intervalForSeason(snakePlant, 21, season));
       }
     });
 
-    it('shortens the interval in the growing season and lengthens it in dormancy', () => {
-      expect(baseline('summer').recommendedDays).toBeLessThan(BASE_DAYS);
-      expect(baseline('spring').recommendedDays).toBeLessThan(BASE_DAYS);
-      expect(baseline('fall').recommendedDays).toBeGreaterThan(BASE_DAYS);
+    it('leaves the growing season alone and explains a longer winter interval', () => {
+      expect(baseline('spring')).toMatchObject({ recommendedDays: BASE_DAYS, adjustmentReasons: [] });
       expect(baseline('winter').recommendedDays).toBeGreaterThan(BASE_DAYS);
+      expect(baseline('winter').adjustmentReasons.some(r => r.includes('winter'))).toBe(true);
     });
 
-    it('scales the seasonal component with the base interval', () => {
-      // The whole point of the percentage model: a long-interval plant moves further in
-      // absolute days than a short-interval one.
-      const short = calculateSmartWateringSchedule(4, { ...baseFactors, season: 'winter' });
-      const long = calculateSmartWateringSchedule(60, { ...baseFactors, season: 'winter' });
-
-      expect(long.totalAdjustment).toBeGreaterThan(short.totalAdjustment);
-    });
-
-    it('applies plant-type damping when context is supplied', () => {
-      const cactus = calculateSmartWateringSchedule(
-        30,
-        { ...baseFactors, season: 'winter' },
-        { plantType: 'Barrel Cactus' }
-      );
-      const typical = calculateSmartWateringSchedule(
-        30,
-        { ...baseFactors, season: 'winter' },
-        { plantType: 'Monstera' }
-      );
-
-      expect(cactus.totalAdjustment).toBeLessThan(typical.totalAdjustment);
-    });
-
-    it('always explains the seasonal contribution', () => {
-      const result = baseline('winter');
-
-      expect(result.adjustmentReasons.length).toBeGreaterThanOrEqual(1);
-      expect(result.adjustmentReasons.some(r => r.toLowerCase().includes('winter'))).toBe(true);
+    it('does not lose confidence over an expected seasonal change', () => {
+      const snakePlant = getPlantSummary('Snake Plant')!;
+      const winter = calculateSmartWateringSchedule(21, { ...baseFactors, season: 'winter' }, snakePlant);
+      expect(winter.totalAdjustment).toBe(21);
+      expect(winter.confidence).toBe('high');
     });
   });
 
@@ -230,16 +192,15 @@ describe('smartWateringSchedule', () => {
         lightLevel: 'high', // -1
         temperature: 'warm', // -1
         humidity: 'dry', // -2
-        season: 'summer', // percentage-based
+        season: 'summer', // no change in the growing season
         careStyle: 'balanced',
         soilType: 'regular',
       };
 
       const result = calculateSmartWateringSchedule(BASE_DAYS, factors);
 
-      expect(result.totalAdjustment).toBe(-5 + seasonalDelta('summer'));
-      // Four environmental reasons plus the seasonal one.
-      expect(result.adjustmentReasons).toHaveLength(5);
+      expect(result.totalAdjustment).toBe(-5);
+      expect(result.adjustmentReasons).toHaveLength(4);
     });
 
     it('enforces the shared minimum interval', () => {

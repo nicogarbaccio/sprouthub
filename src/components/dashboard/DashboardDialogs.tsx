@@ -21,7 +21,7 @@ import { getWateringStatus } from "@/utils/watering/status";
 import { PLANT_FALLBACK_IMAGE } from "@/lib/constants";
 import type { SeasonalScheduleSuggestion } from "@/services/scheduleVersioningService";
 import type { SeasonalTransition } from "@/services/seasonalDetectionService";
-import type { UpcomingSeasonChange } from "@/services/calendarSeasonalService";
+import type { SeasonReviewTarget } from "@/utils/watering/seasonalInterval";
 import type { PlantSeasonalSuggestion } from "@/hooks/useCalendarSeasonalNotification";
 import type { PatternInsight } from "@/types/wateringPatternTypes";
 import type { PlantSuggestion } from "@/components/SmartSuggestionsDialog";
@@ -66,7 +66,7 @@ interface DashboardDialogsProps {
   hasUnappliedSuggestions: boolean;
 
   // CalendarSeasonalDialog
-  calendarSeasonChange: UpcomingSeasonChange | null;
+  calendarSeasonReview: SeasonReviewTarget | null;
   calendarSeasonalDialogOpen: boolean;
   onCalendarSeasonalDialogClose: () => void;
   calendarPlantSuggestions: PlantSeasonalSuggestion[];
@@ -121,7 +121,7 @@ export function DashboardDialogs({
   hasUnappliedSuggestions,
 
   // CalendarSeasonalDialog
-  calendarSeasonChange,
+  calendarSeasonReview,
   calendarSeasonalDialogOpen,
   onCalendarSeasonalDialogClose,
   calendarPlantSuggestions,
@@ -283,12 +283,12 @@ export function DashboardDialogs({
       )}
 
       {/* Calendar-based Seasonal Dialog */}
-      {calendarSeasonChange && (
+      {calendarSeasonReview && (
         <CalendarSeasonalDialog
           isOpen={calendarSeasonalDialogOpen}
           onClose={onCalendarSeasonalDialogClose}
-          season={calendarSeasonChange.nextSeason}
-          changeDate={calendarSeasonChange.changeDate}
+          season={calendarSeasonReview.season}
+          changeDate={calendarSeasonReview.startDate}
           suggestions={calendarPlantSuggestions}
           isLoading={isCalendarSuggestionsLoading}
           onApplySuggestion={onApplyCalendarSuggestion}
