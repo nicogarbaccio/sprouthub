@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { createClient } from 'jsr:@supabase/supabase-js@2';
+import { createClient, type SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 import plantNames from './plant-names.json' with { type: 'json' };
+import { SEARCH_SITES, ownedCatalogPlants, plantsForDay, searchFeedUrl } from './plant-search.ts';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -43,10 +44,8 @@ const RSS_FEEDS: RssFeed[] = [
   // Houseplant-species-focused feeds
   { name: 'Plant Care for Beginners', url: 'https://plantcareforbeginners.com/feed/', sourceUrl: 'https://plantcareforbeginners.com' },
   { name: 'Terrarium Tribe', url: 'https://terrariumtribe.com/feed/', sourceUrl: 'https://terrariumtribe.com' },
-  { name: 'Houseplant 411', url: 'https://www.houseplant411.com/feed/', sourceUrl: 'https://www.houseplant411.com' },
   // Species-specific & care-focused feeds
   { name: 'The Sill', url: 'https://www.thesill.com/blogs/care-miscellaneous.atom', sourceUrl: 'https://www.thesill.com' },
-  { name: 'Pistils Nursery', url: 'https://pistilsnursery.com/blogs/journal.atom', sourceUrl: 'https://pistilsnursery.com' },
   { name: 'Just Houseplants', url: 'https://justhouseplants.com/feed/', sourceUrl: 'https://justhouseplants.com' },
   { name: 'Garden Betty', url: 'https://www.gardenbetty.com/feed/', sourceUrl: 'https://www.gardenbetty.com' },
   { name: 'Lively Root', url: 'https://www.livelyroot.com/blogs/plant-care.atom', sourceUrl: 'https://www.livelyroot.com' },
@@ -57,7 +56,17 @@ const RSS_FEEDS: RssFeed[] = [
   { name: 'Houseplant Central', url: 'https://houseplantcentral.com/feed/', sourceUrl: 'https://houseplantcentral.com' },
   { name: 'Gardening Dream', url: 'https://gardeningdream.com/feed/', sourceUrl: 'https://gardeningdream.com' },
   { name: 'Gardening Chores', url: 'https://www.gardeningchores.com/feed/', sourceUrl: 'https://www.gardeningchores.com' },
+  { name: 'Homes & Gardens', url: 'https://www.homesandgardens.com/feeds/tag/houseplants', sourceUrl: 'https://www.homesandgardens.com' },
+  { name: 'Garden Therapy', url: 'https://gardentherapy.ca/feed/', sourceUrl: 'https://gardentherapy.ca' },
+  { name: 'Simplify Gardening', url: 'https://simplifygardening.com/feed/', sourceUrl: 'https://simplifygardening.com' },
 ];
+
+// How many owned plants to search for per run. Each one is a request to every search site.
+const PLANT_SEARCHES_PER_RUN = 8;
+// Stop starting new searches this long into a run, leaving room under the 150s request limit
+const PLANT_SEARCH_DEADLINE_MS = 75_000;
+// A search result has to name the plant (or its genus) in the title, not mention it in passing
+const MIN_SEARCH_RELEVANCE = 0.4;
 
 // Skip articles whose original publish date is older than this. Widening this
 // pulls in more of each feed's back catalogue (more variety to rotate through);
@@ -476,9 +485,91 @@ function timingSafeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
+/**
+ * Search the search sites for plants people own, returning articles not stored yet.
+ * Problems here never fail the run: the regular feeds are handled separately.
+ */
+async function findPlantArticles(
+  supabase: SupabaseClient,
+  plants: PlantNameEntry[],
+  maxPostAge: Date,
+  alreadyFound: Set<string>,
+  startedAt: number
+): Promise<{ posts: ProcessedPost[]; searched: string[]; errors: string[] }> {
+  const errors: string[] = [];
+  const { data: owned, error: ownedError } = await supabase.from('user_plants').select('plant_type');
+  if (ownedError) return { posts: [], searched: [], errors: [`user_plants: ${ownedError.message}`] };
+
+  const types = (owned ?? []).map((row) => row.plant_type as string | null).filter((t): t is string => !!t);
+  const targets = plantsForDay(ownedCatalogPlants(types, plants), PLANT_SEARCHES_PER_RUN, new Date());
+  const searched: string[] = [];
+  const found = new Map<string, ProcessedPost>();
+
+  // One plant at a time, so each site only ever gets one request at once
+  for (const target of targets) {
+    if (Date.now() - startedAt > PLANT_SEARCH_DEADLINE_MS) {
+      errors.push(`Out of time after ${searched.length} of ${targets.length} plants`);
+      break;
+    }
+    searched.push(target);
+    const results = await Promise.allSettled(
+      SEARCH_SITES.map(async (site) => {
+        const response = await fetch(searchFeedUrl(site, target), {
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (compatible; sprouthub/1.0)',
+            'Accept': 'application/rss+xml, application/xml, text/xml, */*',
+          },
+          signal: AbortSignal.timeout(10000),
+        });
+        if (!response.ok) {
+          await response.body?.cancel();
+          throw new Error(`HTTP ${response.status}`);
+        }
+        return parseFeed(await response.text());
+      })
+    );
+
+    results.forEach((result, i) => {
+      const site = SEARCH_SITES[i];
+      if (result.status === 'rejected') {
+        errors.push(`${site.name} (${target}): ${result.reason}`);
+        return;
+      }
+      for (const post of result.value) {
+        if (alreadyFound.has(post.url) || found.has(post.url) || shouldSkipPost(post)) continue;
+        if (post.publishedAt && new Date(post.publishedAt) < maxPostAge) continue;
+        const plantMatches = matchPlantsToPost(post, plants);
+        if (!plantMatches.some((m) => m.name === target && m.score >= MIN_SEARCH_RELEVANCE)) continue;
+        found.set(post.url, {
+          post,
+          feedName: site.name,
+          feedSourceUrl: site.sourceUrl,
+          season: detectSeason(post),
+          general: isGeneralPost(post),
+          plantMatches,
+        });
+      }
+    });
+  }
+
+  // Searches return the same articles every time, so drop the ones already stored
+  const urls = [...found.keys()];
+  for (let i = 0; i < urls.length; i += 50) {
+    const { data: stored, error } = await supabase.from('blog_posts').select('url').in('url', urls.slice(i, i + 50));
+    if (error) {
+      errors.push(`blog_posts lookup: ${error.message}`);
+      continue;
+    }
+    for (const row of stored ?? []) found.delete(row.url);
+  }
+
+  return { posts: [...found.values()], searched, errors };
+}
+
 // ─── Main Handler ────────────────────────────────────────────────────────────
 
 Deno.serve(async (req: Request) => {
+  const startedAt = Date.now();
   try {
     // Only callers holding a secret key (the GitHub Actions cron) may trigger
     // a fetch; the publishable key is public, so it must not be enough.
@@ -577,6 +668,18 @@ Deno.serve(async (req: Request) => {
         }
       }
     }
+
+    // ── Phase 2b: Search for articles about plants people own ──
+    const feedUrls = new Set([...postsNeedingOg, ...readyPosts].map((p) => p.post.url));
+    const plantSearch = await findPlantArticles(supabase, plants, maxPostAge, feedUrls, startedAt);
+    for (const processed of plantSearch.posts) {
+      feedStats[processed.feedName] ??= { parsed: 0, inserted: 0, skipped: 0, filtered: 0 };
+      (processed.post.imageUrl ? readyPosts : postsNeedingOg).push(processed);
+    }
+    if (plantSearch.errors.length > 0) {
+      console.warn(`Plant search problems: ${plantSearch.errors.join(', ')}`);
+    }
+    console.log(`Plant search: ${plantSearch.posts.length} new articles for ${plantSearch.searched.join(', ')}`);
 
     // ── Phase 3: Fetch OG images in parallel (batches of 10) ──
     if (postsNeedingOg.length > 0) {
@@ -700,6 +803,12 @@ Deno.serve(async (req: Request) => {
         zero_post_feeds: zeroPostFeeds,
         unhealthy_feeds: unhealthyFeeds,
         feed_stats: feedStats,
+        plant_search: {
+          searched: plantSearch.searched,
+          new_articles: plantSearch.posts.length,
+          errors: plantSearch.errors,
+        },
+        duration_ms: Date.now() - startedAt,
       }),
       { headers: { 'Content-Type': 'application/json' }, status: 200 }
     );

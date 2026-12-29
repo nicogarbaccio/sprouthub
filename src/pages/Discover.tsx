@@ -149,7 +149,7 @@ const Discover = () => {
                 Discover
               </h1>
               <p className="text-sm lg:text-[15px] font-medium text-muted-foreground mt-0.5">
-                Curated plant care articles from trusted gardening sources, updated weekly.
+                Curated plant care articles from trusted gardening sources, updated daily.
               </p>
             </div>
           </CascadingContainer>

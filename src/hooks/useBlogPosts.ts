@@ -8,12 +8,18 @@ import { pickRotatingPosts, type RotationCandidate } from '@/lib/articleRotation
 /** How many matching posts the home row rotates through */
 const MY_PLANTS_POOL_SIZE = 300;
 
+/** How many matching posts a single plant's row rotates through, and shows at once */
+const PLANT_POOL_SIZE = 100;
+const PLANT_ROW_SIZE = 6;
+
 const byNewest = (a: BlogPost, b: BlogPost) =>
   new Date(b.published_at ?? b.fetched_at).getTime() - new Date(a.published_at ?? a.fetched_at).getTime();
 
 export function usePlantBlogPosts(plantName: string | undefined) {
+  // The row reshuffles once a day, so the day is part of the cache key
+  const day = format(new Date(), 'yyyy-MM-dd');
   return useQuery({
-    queryKey: ['blog-posts', 'plant', plantName],
+    queryKey: ['blog-posts', 'plant', plantName, day],
     queryFn: async (): Promise<BlogPost[]> => {
       if (!plantName) return [];
 
@@ -23,20 +29,25 @@ export function usePlantBlogPosts(plantName: string | undefined) {
         .select('relevance_score, blog_posts(*)')
         .ilike('plant_name', `%${plantName}%`)
         .order('relevance_score', { ascending: false })
-        .limit(6);
+        .limit(PLANT_POOL_SIZE);
 
       if (error) throw error;
 
       const seen = new Set<string>();
-      const posts = (data ?? [])
-        .map((row) => row.blog_posts as unknown as BlogPost)
-        .filter((post) => {
-          if (!post || seen.has(post.id)) return false;
-          seen.add(post.id);
-          return true;
-        });
+      const candidates: RotationCandidate[] = [];
+      for (const row of data ?? []) {
+        const post = row.blog_posts as unknown as BlogPost;
+        if (!post || seen.has(post.id)) continue;
+        seen.add(post.id);
+        candidates.push({ post, relevance: row.relevance_score ?? 0.5, plantKey: plantName });
+      }
 
-      if (posts.length >= 3) return posts;
+      // Rotate through every match, favoring recent ones, so the row isn't the same six forever
+      if (candidates.length >= 3) {
+        return pickRotatingPosts(candidates, { limit: PLANT_ROW_SIZE, seed: day }).map(({ post }) => post);
+      }
+
+      const posts = candidates.map(({ post }) => post);
 
       // Fallback: search post titles/summaries directly,
       // including genus (first word) so "Monstera Deliciosa" also finds "Monstera" posts
@@ -54,7 +65,7 @@ export function usePlantBlogPosts(plantName: string | undefined) {
         .select('*')
         .or(nameFilters.join(','))
         .order('published_at', { ascending: false })
-        .limit(6);
+        .limit(PLANT_ROW_SIZE);
 
       if (searchError) throw searchError;
 
@@ -65,7 +76,7 @@ export function usePlantBlogPosts(plantName: string | undefined) {
         }
       }
 
-      return posts.slice(0, 6);
+      return posts.slice(0, PLANT_ROW_SIZE);
     },
     enabled: !!plantName,
     staleTime: 1000 * 60 * 60,
