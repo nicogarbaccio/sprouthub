@@ -18,7 +18,7 @@ const renderTile = (weather: Partial<HomeWeather>) =>
           isLoading: false,
           ...weather,
         }}
-        streak={{ days: 0, onTimeRate: null, lookbackDays: 0 }}
+        onTime={{ rate: null, lookbackDays: 0 }}
         hasPlants
         dueCount={0}
         dueNames={[]}

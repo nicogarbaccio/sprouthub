@@ -110,16 +110,15 @@ export interface HomeWeather {
   isLoading: boolean;
 }
 
-export interface HomeStreak {
-  days: number;
-  /** 0–1, null when there isn't enough history yet */
-  onTimeRate: number | null;
+export interface HomeOnTime {
+  /** Share of recent waterings on time, 0–1. Null when there isn't enough history yet. */
+  rate: number | null;
   lookbackDays: number;
 }
 
 interface HomeTilesProps {
   weather: HomeWeather;
-  streak: HomeStreak;
+  onTime: HomeOnTime;
   hasPlants: boolean;
   dueCount: number;
   dueNames: string[];
@@ -154,7 +153,7 @@ const RING_CIRCUMFERENCE = 289; // 2π × r46
 
 export function HomeTiles({
   weather,
-  streak,
+  onTime,
   hasPlants,
   dueCount,
   dueNames,
@@ -164,13 +163,13 @@ export function HomeTiles({
   attention,
 }: HomeTilesProps) {
   return (
-    // Phone: weather across the top, then the streak beside a stack of Due today + attention.
-    // Tablet and up: one row of four columns — weather (2), streak (1), and the same stack (1).
+    // Phone: weather across the top, then the on-time ring beside a stack of Due today + attention.
+    // Tablet and up: one row of four columns — weather (2), on-time ring (1), and the same stack (1).
     <div className="grid grid-cols-2 gap-2.5 md:gap-3.5 md:grid-cols-4 md:auto-rows-[170px]">
       <WeatherTile weather={weather} />
-      <StreakTile streak={streak} hasPlants={hasPlants} />
+      <OnTimeTile onTime={onTime} hasPlants={hasPlants} />
 
-      {/* On phones the due and overdue tiles stack in one column beside the streak ring */}
+      {/* On phones the due and overdue tiles stack in one column beside the on-time ring */}
       <div className="flex flex-col gap-2.5 md:gap-3.5 md:row-span-2 min-w-0">
         <DueTile
           count={dueCount}
@@ -321,8 +320,9 @@ function Chip({
   );
 }
 
-function StreakTile({ streak, hasPlants }: { streak: HomeStreak; hasPlants: boolean }) {
-  const rate = streak.onTimeRate ?? 0;
+function OnTimeTile({ onTime, hasPlants }: { onTime: HomeOnTime; hasPlants: boolean }) {
+  const rate = onTime.rate ?? 0;
+  const percent = Math.round(rate * 100);
   const [shown, setShown] = useState(false);
   const [count, setCount] = useState(0);
   const countRef = useRef(0);
@@ -338,21 +338,21 @@ function StreakTile({ streak, hasPlants }: { streak: HomeStreak; hasPlants: bool
     clearTimeout(timers.current.timeout);
   };
 
-  /** Moves the ring and number from wherever they are now to the current streak */
+  /** Moves the ring and number from wherever they are now to the current rate */
   const animateToCurrent = () => {
     stopTimers();
     setShown(true);
     const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    if (reduceMotion || countRef.current >= streak.days) {
-      showCount(streak.days);
+    if (reduceMotion || countRef.current >= percent) {
+      showCount(percent);
       return;
     }
     // Count up in about 14 ticks whatever the distance
-    const step = Math.max(1, Math.ceil((streak.days - countRef.current) / 14));
+    const step = Math.max(1, Math.ceil((percent - countRef.current) / 14));
     timers.current.interval = setInterval(() => {
-      const n = Math.min(streak.days, countRef.current + step);
+      const n = Math.min(percent, countRef.current + step);
       showCount(n);
-      if (n >= streak.days) clearInterval(timers.current.interval);
+      if (n >= percent) clearInterval(timers.current.interval);
     }, 90);
   };
 
@@ -367,23 +367,27 @@ function StreakTile({ streak, hasPlants }: { streak: HomeStreak; hasPlants: bool
     timers.current.timeout = setTimeout(animateToCurrent, reduceMotion ? 0 : 250);
   };
 
-  // Follow the numbers when they change. Never restart from zero here: every watering shifts
-  // the on-time rate, and the streak would look lost for a moment.
+  // Follow the rate when it changes. Never restart from zero here: every watering shifts it, and
+  // it would look lost for a moment.
   useEffect(() => {
     animateToCurrent();
     return stopTimers;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [streak.days, rate]);
+  }, [rate]);
 
-  const percent = Math.round(rate * 100);
+  const caption = !hasPlants
+    ? "Add a plant to start"
+    : onTime.rate !== null
+      ? `Last ${onTime.lookbackDays} days`
+      : "Builds as you water";
 
   return (
     <button
       type="button"
       onClick={replay}
       className="md:row-span-2 rounded-tile bg-sprout-primary text-sprout-cream p-4 md:p-5 flex flex-col items-center justify-center gap-2 md:gap-3.5 min-h-[190px] text-center"
-      aria-label={`Care streak: ${streak.days} days, ${percent}% on time. Replay animation`}
-      data-testid="care-streak-tile"
+      aria-label={onTime.rate !== null ? `${percent}% on time, ${caption.toLowerCase()}. Replay animation` : caption}
+      data-testid="on-time-tile"
     >
       <div className="relative w-28 h-28 md:w-[130px] md:h-[130px] lg:w-[150px] lg:h-[150px]">
         <svg viewBox="0 0 112 112" className="w-full h-full -rotate-90" aria-hidden="true">
@@ -402,25 +406,19 @@ function StreakTile({ streak, hasPlants }: { streak: HomeStreak; hasPlants: bool
           />
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center" aria-hidden="true">
-          <div className="font-display text-[32px] md:text-[44px] font-extrabold leading-none">{count}</div>
-          <div className="text-[11px] md:text-xs font-bold tracking-[1px] uppercase">
-            {count === 1 ? "day" : "days"}
+          <div
+            className={cn(
+              "font-display font-extrabold leading-none",
+              // Three digits only just fit inside the ring
+              percent === 100 ? "text-[21px] md:text-[25px] lg:text-[29px]" : "text-[26px] md:text-[32px] lg:text-[36px]"
+            )}
+          >
+            {onTime.rate !== null ? <>{count}<span className="text-[0.6em]">%</span></> : "–"}
           </div>
+          <div className="text-[11px] md:text-xs font-bold tracking-[1px] uppercase mt-1">On time</div>
         </div>
       </div>
-      <div aria-hidden="true">
-        <div className="text-sm md:text-base font-bold">
-          Care streak
-          <span className="md:hidden">{streak.onTimeRate !== null ? ` · ${percent}%` : ""}</span>
-        </div>
-        <div className="hidden md:block text-sm font-medium mt-0.5">
-          {!hasPlants
-            ? "Add a plant to start"
-            : streak.onTimeRate !== null
-              ? `${percent}% on time, last ${streak.lookbackDays} days`
-              : "Builds as you water"}
-        </div>
-      </div>
+      <div className="text-sm md:text-base font-bold" aria-hidden="true">{caption}</div>
     </button>
   );
 }

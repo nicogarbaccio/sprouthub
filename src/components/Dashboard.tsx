@@ -40,7 +40,7 @@ import { useBulkPatternAnalysis } from "@/hooks/useWateringPatternAnalysis";
 import { useDismissedSuggestions } from "@/hooks/useDismissedSuggestions";
 import type { PatternInsight } from "@/types/wateringPatternTypes";
 import { useKeyboardShortcuts, createPlantShortcuts } from "@/hooks/useKeyboardShortcuts";
-import { useCareStreak } from "@/hooks/useCareStreak";
+import { useOnTimeRate } from "@/hooks/useOnTimeRate";
 import { useManualNotifications } from "@/hooks/usePlantNotifications";
 import { useNotifications } from "@/contexts/NotificationContext";
 import { openNotificationCenter } from "@/utils/appEvents";
@@ -172,20 +172,18 @@ const Dashboard = () => {
     Map<string, number>
   >(new Map());
 
-  // Care streak check - verifies recent waterings were actually on time
+  // Share of recent waterings that were on time
   const {
-    hasStreak: hasCareStreak,
-    checkStreak,
-    streakDays,
+    checkOnTimeRate,
     onTimeRate,
     lookbackDays,
-  } = useCareStreak();
+  } = useOnTimeRate();
 
   useEffect(() => {
     if (!loading && plants.length > 0) {
-      checkStreak(plants);
+      checkOnTimeRate(plants);
     }
-  }, [loading, plants, checkStreak]);
+  }, [loading, plants, checkOnTimeRate]);
 
   // Spring fertilization reminder banner
   const {
@@ -311,7 +309,7 @@ const Dashboard = () => {
            wateringCalc.daysUntilWatering <= 2;
   }).length;
 
-  // Calculate care streak (consecutive days with all plants watered on time)
+  // Every plant has history and none is overdue
   const hasActiveCareRoutine = totalPlants > 0 &&
                                  overduePlants === 0 &&
                                  plantsWithoutWateringData === 0;
@@ -631,11 +629,7 @@ const Dashboard = () => {
               unit: preferences?.temperature_unit || "F",
               isLoading: weather.isLoading,
             }}
-            streak={{
-              days: streakDays,
-              onTimeRate,
-              lookbackDays,
-            }}
+            onTime={{ rate: onTimeRate, lookbackDays }}
             hasPlants={totalPlants > 0}
             dueCount={plantsNeedingWater.length}
             dueNames={plantsNeedingWater.map((plant) => plant.nickname)}
@@ -846,7 +840,7 @@ const Dashboard = () => {
             plantsNeedingWaterToday={plantsNeedingWaterToday}
             plantsUpcomingSoon={plantsUpcomingSoon}
             hasActiveCareRoutine={hasActiveCareRoutine}
-            hasCareStreak={hasCareStreak}
+            allOnTime={onTimeRate === 1}
             onAddPlant={() => addDialog.open()}
             onNavigate={navigate}
           />

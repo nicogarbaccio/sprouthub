@@ -17,8 +17,6 @@ export interface WateringStats {
   thisWeek: number;
   thisMonth: number;
   averagePerWeek: number;
-  streak: number;
-  longestStreak: number;
 }
 
 export interface PlantRef {
@@ -121,16 +119,11 @@ export function calculateWateringStats(
   const weeksInWindow = allRecords ? 13 : 4;
   const averagePerWeek = totalWaterings / weeksInWindow;
 
-  const streak = calculateCurrentStreak(plants);
-  const longestStreak = streak;
-
   return {
     totalWaterings,
     thisWeek,
     thisMonth,
     averagePerWeek: Math.round(averagePerWeek * 10) / 10,
-    streak,
-    longestStreak,
   };
 }
 
@@ -300,7 +293,7 @@ export function calculatePlantPerformance(plants: UserPlant[]): PlantPerformance
  *
  * The score reflects how consistently the user waters relative to the
  * plant's schedule, with a small penalty for frequent postponements.
- * Grace period logic mirrors useCareStreak (10 % of schedule, min 1 day).
+ * Grace period logic mirrors onTimeRate.ts (10 % of schedule, min 1 day).
  */
 export function calculateCareScore(
   actualAvgInterval: number,
@@ -579,20 +572,6 @@ export function getTimeDistribution(
     period,
     waterings,
   }));
-}
-
-/**
- * Calculate current watering streak (consecutive days with waterings)
- */
-function calculateCurrentStreak(plants: UserPlant[]): number {
-  // Simplified - just check if any plant was watered in last 2 days
-  const hasRecentWatering = plants.some(plant => {
-    if (!plant.latest_watering) return false;
-    const daysSince = differenceInDays(new Date(), new Date(plant.latest_watering));
-    return daysSince <= 2;
-  });
-
-  return hasRecentWatering ? 1 : 0;
 }
 
 /**

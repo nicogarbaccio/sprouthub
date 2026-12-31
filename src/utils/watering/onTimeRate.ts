@@ -1,5 +1,5 @@
 /**
- * Care streak: how long the user has kept every plant watered on time.
+ * On-time rate: the share of recent waterings that happened on time, across all plants.
  *
  * A watering is "on time" when it happens by the plant's deadline, where the deadline is
  * whichever is later of
@@ -10,10 +10,7 @@
  * before the deadline passes, though: postponing a plant that was already missed, for any
  * reason, sets its next due date but doesn't undo the miss.
  *
- * The streak counts calendar days, not waterings: a day when nothing is due still counts,
- * because leaving a plant alone until it needs water is the right care.
- *
- * Deadlines are calendar days too, as everywhere else (see ./schedule.ts): a watering or
+ * Deadlines are calendar days, as everywhere else (see ./schedule.ts): a watering or
  * postponement counts through the end of the deadline day, whatever time the last one was.
  *
  * A schedule change doesn't rewrite the past: waterings from before it are judged by the most
@@ -28,13 +25,13 @@ const dayOf = (time: number) => calendarDayIndex(new Date(time));
 /** Longest a rest pause runs: it's set during a season and lasts until that season ends */
 const REST_SEASON_DAYS = 92;
 
-export interface StreakPlant {
+export interface OnTimePlant {
   id: string;
   suggested_watering_days?: number;
 }
 
 /** What is known about a plant's past schedules and rest pauses */
-export interface StreakPlantHistory {
+export interface PlantScheduleHistory {
   /** When the current schedule took effect, and the interval before it */
   schedule_changed_at?: string | null;
   previous_watering_days?: number | null;
@@ -44,24 +41,13 @@ export interface StreakPlantHistory {
   seasonal?: { watering_days: number; applied_at: string | null }[];
 }
 
-export interface StreakRecord {
+export interface CareRecord {
   plant_id: string;
   watered_at: string;
   /** 'postponement' rows carry the postponed-until date in `watered_at` */
   record_type?: string | null;
   /** When the record was made; decides which watering cycle a postponement belongs to */
   created_at?: string | null;
-}
-
-export interface CareStreakStats {
-  /** True when every plant with enough history is meeting its compliance threshold */
-  hasStreak: boolean;
-  /** Plants whose recent on-time rate is below their compliance threshold */
-  lateCount: number;
-  /** Calendar days since a watering last ran late (or since the first watering on record) */
-  streakDays: number;
-  /** Share of recent intervals that were on time, 0–1. Null without enough history. */
-  onTimeRate: number | null;
 }
 
 /**
@@ -72,18 +58,8 @@ export function gracePeriodDays(scheduleDays: number): number {
   return Math.max(1, Math.round(scheduleDays * 0.1));
 }
 
-/**
- * Species-appropriate compliance threshold based on schedule length. Drought-tolerant plants
- * (long schedules) tolerate more variation than moisture-sensitive ones (short schedules).
- */
-function complianceThreshold(scheduleDays: number): number {
-  if (scheduleDays >= 14) return 0.6;
-  if (scheduleDays <= 5) return 0.85;
-  return 0.75;
-}
-
 /** The interval to judge a watering cycle by. `end` is Infinity for the one in progress. */
-function scheduleForCycle(current: number, history: StreakPlantHistory, start: number, end: number): number {
+function scheduleForCycle(current: number, history: PlantScheduleHistory, start: number, end: number): number {
   const changedAt = history.schedule_changed_at ? new Date(history.schedule_changed_at).getTime() : Infinity;
   if (start >= changedAt) return current;
 
@@ -99,7 +75,7 @@ function scheduleForCycle(current: number, history: StreakPlantHistory, start: n
 }
 
 /** Last on-time day for a cycle that overlapped a rest: the day it ended, plus grace */
-function restDeadlineDay(history: StreakPlantHistory, end: number, grace: number): number {
+function restDeadlineDay(history: PlantScheduleHistory, end: number, grace: number): number {
   const restEnd = parseDateOnly(history.watering_paused_until);
   if (!restEnd) return -Infinity;
   const restEndDay = calendarDayIndex(restEnd);
@@ -107,7 +83,7 @@ function restDeadlineDay(history: StreakPlantHistory, end: number, grace: number
 }
 
 /** A postponement: the instant it was made, and the day index it moved the due date to */
-interface StreakPostponement {
+interface Postponement {
   madeAt: number;
   targetDay: number;
 }
@@ -123,7 +99,7 @@ interface StreakPostponement {
 function deadlineDayAfter(
   lastWatered: number,
   scheduleDays: number,
-  postponements: StreakPostponement[],
+  postponements: Postponement[],
   before: number
 ): number {
   const grace = gracePeriodDays(scheduleDays);
@@ -138,24 +114,20 @@ function deadlineDayAfter(
 
 /**
  * @param records - waterings and postponements for `plants`, any order
- * @param recentSince - only intervals ending after this count toward `onTimeRate` and
- *   `hasStreak`; older ones still inform `streakDays`
+ * @param since - only waterings after this count, though the one before it is needed to judge them
  * @param history - past schedules and rests by plant id; without it a plant's current schedule
  *   is applied throughout
+ * @returns 0-1, or null when no plant has been watered twice and none is late
  */
-export function computeCareStreak(
-  plants: StreakPlant[],
-  records: StreakRecord[],
+export function computeOnTimeRate(
+  plants: OnTimePlant[],
+  records: CareRecord[],
   now: number,
-  recentSince: number,
-  history: Record<string, StreakPlantHistory> = {}
-): CareStreakStats {
-  let lateCount = 0;
-  let recentIntervals = 0;
-  let recentOnTime = 0;
-  // Most recent moment the streak broke; the streak runs from there
-  let lastBreak = 0;
-  let firstWatering = Infinity;
+  since: number,
+  history: Record<string, PlantScheduleHistory> = {}
+): number | null {
+  let judged = 0;
+  let onTime = 0;
 
   for (const plant of plants) {
     const schedule = plant.suggested_watering_days ?? 7;
@@ -175,7 +147,6 @@ export function computeCareStreak(
 
     // No history means no schedule to judge against; brand-new plants don't count against you
     if (waterings.length === 0) continue;
-    firstWatering = Math.min(firstWatering, waterings[0]);
 
     const past = history[plant.id] ?? {};
     /** Whether watering (or still waiting) at `at` is late for the cycle that began at `start` */
@@ -188,38 +159,16 @@ export function computeCareStreak(
       return dayOf(at) > deadline;
     };
 
-    let plantRecent = 0;
-    let plantRecentLate = 0;
     for (let i = 1; i < waterings.length; i++) {
-      const late = isLate(waterings[i - 1], waterings[i], waterings[i]);
-      // A late watering breaks the streak on the day it finally happened, so catching up
-      // restarts the count from zero rather than crediting the days the plant sat waiting
-      if (late) lastBreak = Math.max(lastBreak, waterings[i]);
-      if (waterings[i] >= recentSince) {
-        plantRecent++;
-        if (late) plantRecentLate++;
-      }
+      if (waterings[i] < since) continue;
+      judged++;
+      if (!isLate(waterings[i - 1], waterings[i], waterings[i])) onTime++;
     }
 
-    // A plant that's late right now breaks the streak until it's watered
-    const last = waterings[waterings.length - 1];
-    if (isLate(last, Infinity, now)) {
-      lastBreak = now;
-    }
-
-    recentIntervals += plantRecent;
-    recentOnTime += plantRecent - plantRecentLate;
-    if (plantRecent > 0 && (plantRecent - plantRecentLate) / plantRecent < complianceThreshold(schedule)) {
-      lateCount++;
-    }
+    // A plant that's late right now is already a miss. Waiting until it's watered to count it
+    // would hide neglect, and make the rate drop as a reward for catching up.
+    if (isLate(waterings[waterings.length - 1], Infinity, now)) judged++;
   }
 
-  const streakStart = lastBreak || (Number.isFinite(firstWatering) ? firstWatering : now);
-
-  return {
-    hasStreak: lateCount === 0,
-    lateCount,
-    streakDays: Math.max(0, dayOf(now) - dayOf(streakStart)),
-    onTimeRate: recentIntervals > 0 ? recentOnTime / recentIntervals : null,
-  };
+  return judged > 0 ? onTime / judged : null;
 }

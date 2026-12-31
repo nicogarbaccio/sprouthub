@@ -190,8 +190,8 @@ export const usePlantActions = ({
       }
 
       // A postponement still pending when the plant is watered is left in place. It is resolved
-      // by the watering because it was *made* before it (selectActivePostponement and the care
-      // streak go by created_at), and it is evidence pattern analysis needs: "check again in 3
+      // by the watering because it was *made* before it (selectActivePostponement and the on-time
+      // rate go by created_at), and it is evidence pattern analysis needs: "check again in 3
       // days" followed by watering the next day still means the soil was moist when checked.
       // Deleting it, as this used to, also lost that evidence.
 

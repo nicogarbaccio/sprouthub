@@ -17,7 +17,8 @@ interface DashboardHealthInsightsProps {
   plantsNeedingWaterToday: number;
   plantsUpcomingSoon: number;
   hasActiveCareRoutine: boolean;
-  hasCareStreak: boolean;
+  /** Every recent watering was on time */
+  allOnTime: boolean;
   onAddPlant: () => void;
   onNavigate: (path: string) => void;
 }
@@ -31,7 +32,7 @@ export function DashboardHealthInsights({
   plantsNeedingWaterToday,
   plantsUpcomingSoon,
   hasActiveCareRoutine,
-  hasCareStreak,
+  allOnTime,
   onAddPlant,
   onNavigate,
 }: DashboardHealthInsightsProps) {
@@ -180,7 +181,7 @@ export function DashboardHealthInsights({
                 />
               )}
 
-              {hasActiveCareRoutine && hasCareStreak && plantsNeedingWaterToday === 0 && (
+              {hasActiveCareRoutine && allOnTime && plantsNeedingWaterToday === 0 && (
                 <Recommendation
                   classes="bg-sprout-primary text-sprout-cream"
                   iconClasses="bg-sprout-cream text-sprout-dark"

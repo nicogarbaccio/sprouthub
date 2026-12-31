@@ -12,7 +12,7 @@ import {
   calculateFertilizationSummaries,
 } from '@/utils/analytics';
 import { useAnalyticsData } from '@/hooks/useAnalyticsData';
-import { useCareStreak } from '@/hooks/useCareStreak';
+import { useOnTimeRate } from '@/hooks/useOnTimeRate';
 import { AnalyticsSkeleton } from '@/components/ui/skeleton';
 import { CascadingContainer } from '@/components/ui/cascading-container';
 import { LoadingTransition } from '@/components/ui/loading-transition';
@@ -46,13 +46,13 @@ const AnalyticsContent = () => {
     user?.id,
   );
 
-  // Same streak as the Home tile, so the two screens never disagree
-  const { checkStreak, streakDays, onTimeRate, lookbackDays } = useCareStreak();
+  // Same rate as the Home tile, so the two screens never disagree
+  const { checkOnTimeRate, onTimeRate, lookbackDays } = useOnTimeRate();
   useEffect(() => {
     if (!isLoading && plants.length > 0) {
-      checkStreak(plants);
+      checkOnTimeRate(plants);
     }
-  }, [isLoading, plants, checkStreak]);
+  }, [isLoading, plants, checkOnTimeRate]);
 
   if (!isLoading && !user) return null;
 
@@ -87,7 +87,7 @@ const AnalyticsContent = () => {
           <CascadingContainer delay={50}>
             <AnalyticsTiles
               stats={wateringStats}
-              streak={{ days: streakDays, onTimeRate, lookbackDays }}
+              onTime={{ rate: onTimeRate, lookbackDays }}
             />
           </CascadingContainer>
 

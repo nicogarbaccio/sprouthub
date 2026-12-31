@@ -17,7 +17,7 @@ export const DashboardSkeleton = () => {
           <Skeleton className="w-12 h-12 lg:w-[52px] lg:h-[52px] rounded-2xl lg:rounded-[18px]" />
         </div>
 
-        {/* Tiles: weather, care streak, due today + attention */}
+        {/* Tiles: weather, on-time rate, due today + attention */}
         <div className="mt-[18px] lg:mt-6 grid grid-cols-2 gap-2.5 md:gap-3.5 md:grid-cols-4 md:auto-rows-[170px]">
           <Skeleton className="col-span-2 md:row-span-2 min-h-[196px] rounded-tile" />
           <Skeleton className="md:row-span-2 min-h-[190px] rounded-tile" />

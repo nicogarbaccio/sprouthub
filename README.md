@@ -26,7 +26,7 @@ A houseplant care app built with React, TypeScript, and Supabase. Track your pla
 - Log waterings with optional notes
 - Postpone ("not yet") when soil is still moist
 - Edit or delete individual watering records
-- Overdue indicators and care streak tracking
+- Overdue indicators and an on-time rate
 
 ### Smart Watering Insights
 Pattern analysis runs after each watering and surfaces recommendations based on your actual behavior. See [Botanist Logic](#botanist-logic) below for the full reasoning model.
@@ -111,9 +111,9 @@ Pattern classifications:
 
 The "You're doing great!" state is **strictly gated** to `pattern === 'consistent'` only. It does not appear when there are simply no active insights.
 
-The care streak (`useCareStreak`) checks all intervals in a 90-day lookback (or 3× the plant's schedule) and requires ≥75% compliance — one on-time watering after several missed ones does not reset the streak.
+The on-time rate (`useOnTimeRate`) is the share of recent waterings, across all plants, made by their due date plus a grace period of 10% of the schedule (minimum 1 day). It covers 3× the longest schedule, up to 90 days. Postponing in time moves the due date, and a plant that is late right now already counts as a miss.
 
-Implementation: [`src/hooks/useCareStreak.ts`](src/hooks/useCareStreak.ts), [`src/components/watering-patterns/PatternTipsContent.tsx`](src/components/watering-patterns/PatternTipsContent.tsx)
+Implementation: [`src/utils/watering/onTimeRate.ts`](src/utils/watering/onTimeRate.ts), [`src/components/watering-patterns/PatternTipsContent.tsx`](src/components/watering-patterns/PatternTipsContent.tsx)
 
 ### Postponement Pattern Insights
 
@@ -211,7 +211,7 @@ src/
 │   ├── usePlantActions.ts          # waterPlant, postponeWatering, logFertilization
 │   ├── useUserPlants.ts
 │   ├── useWateringPatternAnalysis.ts
-│   ├── useCareStreak.ts
+│   ├── useOnTimeRate.ts
 │   ├── useFertilizationBanner.ts
 │   └── useCalendarSeasonalNotification.ts
 ├── utils/

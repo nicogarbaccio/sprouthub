@@ -22,22 +22,20 @@ import type {
 
 interface AnalyticsTilesProps {
   stats: WateringStats;
-  streak: { days: number; onTimeRate: number | null; lookbackDays: number };
+  /** `rate` is 0–1, null without enough history */
+  onTime: { rate: number | null; lookbackDays: number };
 }
 
-export function AnalyticsTiles({ stats, streak }: AnalyticsTilesProps) {
-  const percent = streak.onTimeRate !== null ? Math.round(streak.onTimeRate * 100) : null;
-
+export function AnalyticsTiles({ stats, onTime }: AnalyticsTilesProps) {
   return (
     <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 md:gap-3.5">
       <StatTile
         className="bg-sprout-primary text-sprout-cream"
         icon={Award}
-        eyebrow="Care streak"
-        value={streak.days}
-        unit={streak.days === 1 ? "day" : "days"}
-        detail={percent !== null ? `${percent}% on time, last ${streak.lookbackDays} days` : "Builds as you water"}
-        testId="analytics-streak-tile"
+        eyebrow="On time"
+        value={onTime.rate !== null ? `${Math.round(onTime.rate * 100)}%` : "–"}
+        detail={onTime.rate !== null ? `Last ${onTime.lookbackDays} days` : "Builds as you water"}
+        testId="analytics-on-time-tile"
       />
       <StatTile
         className="bg-sprout-water text-sprout-dark"
@@ -80,7 +78,7 @@ function StatTile({
   quiet?: boolean;
   icon: React.ElementType;
   eyebrow: string;
-  value: number;
+  value: number | string;
   unit?: string;
   detail: string;
   testId?: string;

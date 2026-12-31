@@ -55,7 +55,7 @@ describe('queryPersistence', () => {
   it('saves values set under the last-known prefix', () => {
     const client = new QueryClient();
     persistLastKnownValues(client);
-    client.setQueryData([LAST_KNOWN_KEY, 'care-streak', 'u1'], { days: 3 });
+    client.setQueryData([LAST_KNOWN_KEY, 'on-time-rate', 'u1'], { onTimeRate: 1 });
     expect(shouldSave(client.getQueryCache().getAll()[0] as unknown as Query)).toBe(true);
   });
 });
