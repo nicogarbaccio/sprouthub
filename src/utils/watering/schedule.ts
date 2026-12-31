@@ -83,7 +83,7 @@ export interface ScheduleOptions {
  * The number of whole days since the Unix epoch for the calendar day an instant falls on.
  * Comparing these integers gives exact calendar-day arithmetic with no DST drift.
  */
-function calendarDayIndex(date: Date, timeZone?: string): number {
+export function calendarDayIndex(date: Date, timeZone?: string): number {
     let year: number;
     let month: number;
     let day: number;

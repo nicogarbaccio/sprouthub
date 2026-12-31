@@ -9,7 +9,10 @@ const range = vi.hoisted(() => vi.fn());
 vi.mock('@/integrations/supabase/client', () => {
   const query: Record<string, unknown> = { range };
   for (const method of ['select', 'in', 'gte', 'order']) query[method] = () => query;
-  return { supabase: { from: () => query } };
+  // Schedule history: none on record
+  const history: Record<string, unknown> = { then: (resolve: (v: unknown) => void) => resolve({ data: [], error: null }) };
+  for (const method of ['select', 'in', 'not']) history[method] = () => history;
+  return { supabase: { from: (table: string) => (table === 'watering_records' ? query : history) } };
 });
 
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u1' } }) }));
@@ -21,7 +24,7 @@ const renderHook = <T,>(hook: () => T, client = new QueryClient()) =>
 
 const plants = [{ id: 'p1', suggested_watering_days: 30 }];
 const wateredDaysAgo = (days: number) => ({
-  data: [{ plant_id: 'p1', watered_at: new Date(Date.now() - days * 86_400_000 - 1000).toISOString() }],
+  data: [{ plant_id: 'p1', watered_at: new Date(Date.now() - days * 86_400_000).toISOString() }],
   error: null,
 });
 

@@ -2,14 +2,14 @@ import { useState, useCallback, useEffect, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLastKnown } from '@/hooks/useLastKnown';
-import { computeCareStreak, type StreakPlant, type StreakRecord } from '@/utils/watering/careStreak';
+import { computeCareStreak, type StreakPlant, type StreakPlantHistory, type StreakRecord } from '@/utils/watering/careStreak';
 
 interface CareStreakResult {
   /** True only if every plant's recent waterings were on time */
   hasStreak: boolean;
   /** Number of plants that were watered late recently */
   lateCount: number;
-  /** Whole days since a watering last ran late, or since the first watering in the past year */
+  /** Calendar days since a watering last ran late, or since the first watering in the past year */
   streakDays: number;
   /** Share of recent watering intervals that were on time, 0–1. Null without data. */
   onTimeRate: number | null;
@@ -49,6 +49,29 @@ async function fetchRecords(plantIds: string[], since: Date): Promise<StreakReco
   }
 }
 
+/** Past schedules and rests, so old waterings are judged by the schedule they were made under */
+async function fetchHistory(plantIds: string[]): Promise<Record<string, StreakPlantHistory>> {
+  const [plants, seasonal] = await Promise.all([
+    supabase
+      .from('user_plants')
+      .select('id, schedule_changed_at, previous_watering_days, watering_paused_until')
+      .in('id', plantIds),
+    supabase
+      .from('plant_seasonal_schedules')
+      .select('plant_id, watering_days, applied_at')
+      .in('plant_id', plantIds)
+      .not('applied_at', 'is', null),
+  ]);
+  if (plants.error) throw plants.error;
+  if (seasonal.error) throw seasonal.error;
+  return Object.fromEntries(
+    (plants.data ?? []).map(({ id, ...plant }) => [
+      id,
+      { ...plant, seasonal: (seasonal.data ?? []).filter((row) => row.plant_id === id) },
+    ])
+  );
+}
+
 /**
  * Checks the user's care streak from actual watering records rather than the current
  * snapshot. See `computeCareStreak` for what counts as on time.
@@ -83,15 +106,16 @@ export const useCareStreak = () => {
       const maxSchedule = Math.max(...plants.map(p => p.suggested_watering_days ?? 7));
       const lookbackDays = Math.min(90, maxSchedule * 3);
 
-      const records = await fetchRecords(
-        plants.map(p => p.id),
-        new Date(now - STREAK_WINDOW_DAYS * DAY_MS)
-      );
+      const plantIds = plants.map(p => p.id);
+      const [records, history] = await Promise.all([
+        fetchRecords(plantIds, new Date(now - STREAK_WINDOW_DAYS * DAY_MS)),
+        fetchHistory(plantIds),
+      ]);
 
       if (check !== latestCheck.current) return;
 
       setStreakResult({
-        ...computeCareStreak(plants, records, now, now - lookbackDays * DAY_MS),
+        ...computeCareStreak(plants, records, now, now - lookbackDays * DAY_MS, history),
         lookbackDays,
       });
     } catch (error) {
