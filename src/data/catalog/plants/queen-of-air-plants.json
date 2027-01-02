@@ -5,6 +5,12 @@
     "Xeros"
   ],
   "imagePath": "Queen%20of%20Air%20Plants.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Every 10-14 days",
   "suggestedWateringDays": 10,
   "lightRequirement": "Bright Indirect Light",

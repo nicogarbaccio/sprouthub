@@ -8,6 +8,12 @@
     "Sansevieria"
   ],
   "imagePath": "Snake%20Plant.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Every 2-3 weeks",
   "suggestedWateringDays": 21,
   "lightRequirement": "Low to Bright Indirect Light",

@@ -6,6 +6,12 @@
     "Happy Leaf Pothos"
   ],
   "imagePath": "Manjula%20Pothos.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Weekly",
   "suggestedWateringDays": 7,
   "lightRequirement": "Medium to Bright Indirect Light",

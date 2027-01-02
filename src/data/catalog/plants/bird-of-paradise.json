@@ -7,6 +7,12 @@
     "Wild Banana"
   ],
   "imagePath": "Bird%20of%20Paradise.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Weekly",
   "suggestedWateringDays": 7,
   "lightRequirement": "Bright Indirect to Direct Light",

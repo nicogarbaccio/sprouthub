@@ -7,6 +7,12 @@
     "Poison Dart Plant"
   ],
   "imagePath": "Chinese%20Evergreen.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Every 1-2 weeks",
   "suggestedWateringDays": 10,
   "lightRequirement": "Low to Medium Indirect Light",

@@ -339,7 +339,7 @@ const FullscreenImageModal: React.FC<FullscreenImageModalProps> = ({
         )}
 
         {/* The fallback shown on error isn't the credited photo */}
-        {imageCredit && !imageFailed && (
+        {imageCredit?.author.trim() && !imageFailed && (
           <p
             className="pointer-events-auto max-w-full break-words text-center bg-black/70 text-white text-xs px-3 py-1.5 rounded-xl"
             onClick={(e) => e.stopPropagation()}

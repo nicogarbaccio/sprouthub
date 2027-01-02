@@ -7,6 +7,12 @@
     "Measles Plant"
   ],
   "imagePath": "Polka%20Dot%20Plant.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Twice weekly",
   "suggestedWateringDays": 3,
   "lightRequirement": "Bright Indirect Light",

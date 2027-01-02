@@ -6,6 +6,12 @@
     "Majestic Palm"
   ],
   "imagePath": "Majesty%20Palm.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Twice weekly",
   "suggestedWateringDays": 3,
   "lightRequirement": "Bright Indirect Light",

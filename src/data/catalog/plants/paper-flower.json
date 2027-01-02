@@ -6,6 +6,12 @@
     "Great Bougainvillea"
   ],
   "imagePath": "Paper%20Flower.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Weekly",
   "suggestedWateringDays": 7,
   "lightRequirement": "Bright Direct Light",

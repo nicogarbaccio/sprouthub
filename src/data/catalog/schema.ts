@@ -28,20 +28,25 @@ export const sourceSchema = z.object({
   url: z.url(),
 });
 
-const webUrl = z.url({ protocol: /^https?$/ });
+/** A web link, or blank while it's waiting to be filled in */
+const webUrl = z.url({ protocol: /^https?$/ }).or(z.literal(''));
 
-/** Who to credit for the photo at `imagePath`, shown under it when enlarged */
+/**
+ * Who to credit for the photo at `imagePath`, shown under it when enlarged. Every plant file has
+ * one ready to fill in; blank fields are ignored, and a blank author means no credit is shown.
+ */
 export const imageCreditSchema = z
   .object({
     /** Photographer or site */
-    author: z.string().trim().min(1),
+    author: z.string().trim(),
     /** Page the photo came from, not the image file itself */
     sourceUrl: webUrl.optional(),
     /** License name, e.g. "CC BY 4.0" */
-    license: z.string().trim().min(1).optional(),
+    license: z.string().trim().optional(),
     licenseUrl: webUrl.optional(),
   })
   .strict()
+  .refine((c) => c.author || !(c.sourceUrl || c.license || c.licenseUrl), 'a credit needs an author')
   .refine((c) => !c.licenseUrl || c.license, 'licenseUrl needs a license name');
 
 export const lightLevelSchema = z.enum(['low', 'medium', 'bright_indirect', 'direct']);
@@ -207,7 +212,7 @@ export const catalogEntrySchema = z
     otherNames: z.array(z.string().min(1)).optional(),
     /** Path inside the plant-images bucket, URL-encoded, e.g. "Monstera%20Deliciosa.png" */
     imagePath: z.string().min(1),
-    /** Leave out when the photo needs no credit. Update or remove it whenever imagePath changes. */
+    /** Leave blank when the photo needs no credit. Update or clear it whenever imagePath changes. */
     imageCredit: imageCreditSchema.optional(),
     wateringFrequency: z.string().min(1),
     suggestedWateringDays: z.number().int().positive(),

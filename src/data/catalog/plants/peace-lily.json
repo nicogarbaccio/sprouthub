@@ -7,6 +7,12 @@
     "Mauna Loa"
   ],
   "imagePath": "Peace%20Lily.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Weekly",
   "suggestedWateringDays": 7,
   "lightRequirement": "Low to Bright Indirect Light",

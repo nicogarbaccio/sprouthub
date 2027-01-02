@@ -5,6 +5,12 @@
     "Bulbous Air Plant"
   ],
   "imagePath": "Potbelly%20Air%20Plant.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Weekly",
   "suggestedWateringDays": 7,
   "lightRequirement": "Bright Indirect Light",

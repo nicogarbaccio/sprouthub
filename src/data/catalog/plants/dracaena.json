@@ -7,6 +7,12 @@
     "Red-Edge Dracaena"
   ],
   "imagePath": "Dracaena.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Every 10 days",
   "suggestedWateringDays": 10,
   "lightRequirement": "Medium to Bright Indirect Light",

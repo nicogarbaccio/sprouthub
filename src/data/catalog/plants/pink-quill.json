@@ -6,6 +6,12 @@
     "Fan Flower"
   ],
   "imagePath": "Pink%20Quill.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Twice weekly",
   "suggestedWateringDays": 3,
   "lightRequirement": "Bright Indirect Light",

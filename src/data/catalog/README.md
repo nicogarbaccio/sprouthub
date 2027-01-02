@@ -23,7 +23,7 @@ plant APIs.
 ## Photos
 
 `imagePath` is the file's path in the `plant-images` Supabase bucket, URL-encoded. If the photo
-needs a credit, add `imageCredit` beside it:
+needs a credit, fill in the blank `imageCredit` below it:
 
 ```json
 "imagePath": "monstera-deliciosa-photo.jpg",
@@ -35,8 +35,8 @@ needs a credit, add `imageCredit` beside it:
 }
 ```
 
-- Only `author` (photographer or site) is required. Leave out `imageCredit` entirely and no
-  caption shows.
+- Only `author` (photographer or site) is required. Leave anything you don't have as `""`. With
+  a blank `author`, no caption shows.
 - If you edited a Creative Commons photo, say so in `license`, e.g. `"CC BY 4.0, cropped"`.
 - **Give a replacement photo a new filename.** Browsers keep the old image for up to 30 days, so
   reusing a name could show the old photo with the new credit.

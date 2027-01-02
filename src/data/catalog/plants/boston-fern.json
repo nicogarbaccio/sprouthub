@@ -6,6 +6,12 @@
     "Boston Sword Fern"
   ],
   "imagePath": "Boston%20Fern.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Twice weekly",
   "suggestedWateringDays": 3,
   "lightRequirement": "Bright Indirect Light",

@@ -7,6 +7,12 @@
     "Variegated Swiss Cheese Plant"
   ],
   "imagePath": "Monstera%20Thai%20Constellation.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Weekly",
   "suggestedWateringDays": 7,
   "lightRequirement": "Bright Indirect Light",

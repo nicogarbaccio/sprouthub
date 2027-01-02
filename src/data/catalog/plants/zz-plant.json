@@ -7,6 +7,12 @@
     "Eternity Plant"
   ],
   "imagePath": "ZZ%20Plant.png",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Every 2 weeks",
   "suggestedWateringDays": 14,
   "lightRequirement": "Low to Bright Indirect Light",

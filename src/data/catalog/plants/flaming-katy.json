@@ -7,6 +7,12 @@
     "Madagascar Widow's-thrill"
   ],
   "imagePath": "Flaming%20Katy.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Every 10-14 days",
   "suggestedWateringDays": 10,
   "lightRequirement": "Bright Indirect to Direct Light",

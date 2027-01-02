@@ -8,6 +8,12 @@
     "Mexican Hen and Chicks"
   ],
   "imagePath": "Echeveria.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Every 10-14 days",
   "suggestedWateringDays": 14,
   "lightRequirement": "Bright Direct Light",

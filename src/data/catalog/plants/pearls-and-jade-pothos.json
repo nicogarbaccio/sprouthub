@@ -6,6 +6,12 @@
     "NJOY-related Pothos"
   ],
   "imagePath": "Pearls%20and%20Jade%20Pothos.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Weekly",
   "suggestedWateringDays": 7,
   "lightRequirement": "Medium to Bright Indirect Light",

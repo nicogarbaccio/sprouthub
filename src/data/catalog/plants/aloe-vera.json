@@ -8,6 +8,12 @@
     "First Aid Plant"
   ],
   "imagePath": "Aloe%20Vera.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Every 2-3 weeks",
   "suggestedWateringDays": 14,
   "lightRequirement": "Bright Indirect to Direct Light",

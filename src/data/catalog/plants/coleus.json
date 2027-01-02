@@ -6,6 +6,12 @@
     "Flame Nettle"
   ],
   "imagePath": "Coleus.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Twice weekly",
   "suggestedWateringDays": 3,
   "lightRequirement": "Bright Indirect Light",

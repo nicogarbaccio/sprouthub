@@ -6,6 +6,12 @@
     "Swedish Begonia"
   ],
   "imagePath": "Swedish%20Ivy.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Weekly",
   "suggestedWateringDays": 7,
   "lightRequirement": "Bright Indirect Light",

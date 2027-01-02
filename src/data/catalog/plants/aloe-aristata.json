@@ -7,6 +7,12 @@
     "Guinea-fowl Aloe"
   ],
   "imagePath": "Aloe%20Aristata.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Every 2-3 weeks",
   "suggestedWateringDays": 14,
   "lightRequirement": "Bright Indirect to Direct Light",

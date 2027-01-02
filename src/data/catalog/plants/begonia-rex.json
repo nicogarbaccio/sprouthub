@@ -7,6 +7,12 @@
     "Rex Begonia"
   ],
   "imagePath": "Begonia%20Rex.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Weekly",
   "suggestedWateringDays": 7,
   "lightRequirement": "Bright Indirect Light",

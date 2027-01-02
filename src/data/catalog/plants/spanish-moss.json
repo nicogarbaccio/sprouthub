@@ -6,6 +6,12 @@
     "Grandpa's Beard"
   ],
   "imagePath": "Spanish%20Moss.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "2-3 times per week",
   "suggestedWateringDays": 3,
   "lightRequirement": "Bright Indirect Light",

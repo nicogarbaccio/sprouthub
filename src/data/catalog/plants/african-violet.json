@@ -6,6 +6,12 @@
     "Usambara Violet"
   ],
   "imagePath": "African%20Violet.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Weekly",
   "suggestedWateringDays": 7,
   "lightRequirement": "Bright Indirect Light",

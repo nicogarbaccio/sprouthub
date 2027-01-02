@@ -7,6 +7,12 @@
     "Tuftroot"
   ],
   "imagePath": "Dumb%20Cane.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Weekly",
   "suggestedWateringDays": 7,
   "lightRequirement": "Medium to Bright Indirect Light",

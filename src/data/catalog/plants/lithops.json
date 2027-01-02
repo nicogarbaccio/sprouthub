@@ -8,6 +8,12 @@
     "Mimicry Plants"
   ],
   "imagePath": "Lithops.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Very rarely - follow growth cycle",
   "suggestedWateringDays": 45,
   "lightRequirement": "Bright Direct Light",

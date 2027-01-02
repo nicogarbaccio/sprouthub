@@ -6,6 +6,12 @@
     "Iron Plant"
   ],
   "imagePath": "Cast%20Iron%20Plant.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Every 10-14 days",
   "suggestedWateringDays": 10,
   "lightRequirement": "Low to Bright Indirect Light",

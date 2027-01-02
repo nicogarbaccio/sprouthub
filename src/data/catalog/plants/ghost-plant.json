@@ -6,6 +6,12 @@
     "Sedum weinbergii"
   ],
   "imagePath": "Ghost%20Plant.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Every 2-3 weeks",
   "suggestedWateringDays": 14,
   "lightRequirement": "Bright Direct Light",

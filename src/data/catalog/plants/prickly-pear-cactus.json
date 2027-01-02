@@ -7,6 +7,12 @@
     "Angel's Wings"
   ],
   "imagePath": "Prickly%20Pear%20Cactus.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Every 2-3 weeks",
   "suggestedWateringDays": 21,
   "lightRequirement": "Bright Direct Light",

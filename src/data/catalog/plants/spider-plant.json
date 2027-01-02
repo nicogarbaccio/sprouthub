@@ -8,6 +8,12 @@
     "St. Bernard's Lily"
   ],
   "imagePath": "Spider%20Plant.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Weekly",
   "suggestedWateringDays": 7,
   "lightRequirement": "Low to Bright Indirect Light",

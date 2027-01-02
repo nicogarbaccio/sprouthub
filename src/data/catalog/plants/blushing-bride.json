@@ -6,6 +6,12 @@
     "Air Plant"
   ],
   "imagePath": "Blushing%20Bride.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Weekly soak or 2-3x weekly misting",
   "suggestedWateringDays": 7,
   "lightRequirement": "Bright Indirect Light",

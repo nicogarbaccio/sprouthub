@@ -6,6 +6,12 @@
     "Prayer Plant"
   ],
   "imagePath": "Calathea.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Twice weekly",
   "suggestedWateringDays": 3,
   "lightRequirement": "Medium to Bright Indirect Light",

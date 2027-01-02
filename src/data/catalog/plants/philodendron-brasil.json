@@ -6,6 +6,12 @@
     "Variegated Heartleaf Philodendron"
   ],
   "imagePath": "Philodendron%20Brasil.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Weekly",
   "suggestedWateringDays": 7,
   "lightRequirement": "Medium to Bright Indirect Light",

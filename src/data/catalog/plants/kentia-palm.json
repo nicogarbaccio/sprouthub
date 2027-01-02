@@ -7,6 +7,12 @@
     "Sentry Palm"
   ],
   "imagePath": "Kentia%20Palm.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Weekly",
   "suggestedWateringDays": 7,
   "lightRequirement": "Low to Bright Indirect Light",

@@ -7,6 +7,12 @@
     "Pepper Face"
   ],
   "imagePath": "Peperomia.png",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Every 10 days",
   "suggestedWateringDays": 10,
   "lightRequirement": "Low to Bright Indirect Light",

@@ -75,7 +75,7 @@ export function getImageCredit(
   catalog: { image: string; imageCredit?: ImageCredit }[] = allPlants
 ): ImageCredit | undefined {
   if (!imageUrl) return undefined;
-  return catalog.find((p) => p.image === imageUrl && p.imageCredit)?.imageCredit;
+  return catalog.find((p) => p.image === imageUrl && p.imageCredit?.author.trim())?.imageCredit;
 }
 
 /**

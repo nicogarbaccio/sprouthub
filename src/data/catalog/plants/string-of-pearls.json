@@ -6,6 +6,12 @@
     "Rosary Vine"
   ],
   "imagePath": "String%20of%20Pearls.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Every 10-14 days",
   "suggestedWateringDays": 14,
   "lightRequirement": "Bright Indirect Light",

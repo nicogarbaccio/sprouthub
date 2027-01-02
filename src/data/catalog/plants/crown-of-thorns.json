@@ -6,6 +6,12 @@
     "Christ Thorn"
   ],
   "imagePath": "Crown%20of%20Thorns.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Every 10-14 days",
   "suggestedWateringDays": 10,
   "lightRequirement": "Bright Direct Light",

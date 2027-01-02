@@ -7,6 +7,12 @@
     "Compass Barrel Cactus"
   ],
   "imagePath": "Barrel%20Cactus.jpg",
+  "imageCredit": {
+    "author": "",
+    "sourceUrl": "",
+    "license": "",
+    "licenseUrl": ""
+  },
   "wateringFrequency": "Every 3-4 weeks",
   "suggestedWateringDays": 28,
   "lightRequirement": "Bright Direct Light",
