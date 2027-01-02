@@ -10,6 +10,8 @@ export interface CatalogPlant {
   name: string;
   botanicalName: string;
   image: string;
+  /** Who took the catalog photo. Users' own photos never have one; see getImageCredit. */
+  imageCredit?: CatalogEntry['imageCredit'];
   wateringFrequency: string;
   suggestedWateringDays: number;
   lightRequirement: string;

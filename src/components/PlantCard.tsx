@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Droplets, Sun, Plus, LogIn } from "lucide-react";
 import PlantImage from "@/components/ui/plant-image";
 import FullscreenImageModal from "@/components/ui/fullscreen-image-modal";
+import { getImageCredit } from "@/utils/plants/images";
 import { ImageExpandButton } from "@/components/ui/image-expand-button";
 
 interface PlantCardProps {
@@ -138,6 +139,7 @@ const PlantCard = ({
         isOpen={showFullscreenImage}
         onClose={() => setShowFullscreenImage(false)}
         imageSrc={image}
+        imageCredit={getImageCredit(image)}
         imageAlt={name}
         plantName={name}
       />

@@ -20,6 +20,29 @@ plant APIs.
    record anything a reviewer should check in `review.flags` (see below).
 6. **Check it.** `npm test` (schema, source ids, pet-safety text) and `npm run check-toxicity`.
 
+## Photos
+
+`imagePath` is the file's path in the `plant-images` Supabase bucket, URL-encoded. If the photo
+needs a credit, add `imageCredit` beside it:
+
+```json
+"imagePath": "monstera-deliciosa-photo.jpg",
+"imageCredit": {
+  "author": "Jane Doe",
+  "sourceUrl": "https://example.com/the-photo-page",
+  "license": "CC BY 4.0",
+  "licenseUrl": "https://creativecommons.org/licenses/by/4.0/"
+}
+```
+
+- Only `author` (photographer or site) is required. Leave out `imageCredit` entirely and no
+  caption shows.
+- If you edited a Creative Commons photo, say so in `license`, e.g. `"CC BY 4.0, cropped"`.
+- **Give a replacement photo a new filename.** Browsers keep the old image for up to 30 days, so
+  reusing a name could show the old photo with the new credit.
+- Plants people have already added keep the old image URL. Keep the old file in the bucket until
+  their `user_plants.image` has been updated.
+
 ## Pet safety
 
 Match sources by **scientific name, never common name.** Common names are shared across

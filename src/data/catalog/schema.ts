@@ -28,6 +28,22 @@ export const sourceSchema = z.object({
   url: z.url(),
 });
 
+const webUrl = z.url({ protocol: /^https?$/ });
+
+/** Who to credit for the photo at `imagePath`, shown under it when enlarged */
+export const imageCreditSchema = z
+  .object({
+    /** Photographer or site */
+    author: z.string().trim().min(1),
+    /** Page the photo came from, not the image file itself */
+    sourceUrl: webUrl.optional(),
+    /** License name, e.g. "CC BY 4.0" */
+    license: z.string().trim().min(1).optional(),
+    licenseUrl: webUrl.optional(),
+  })
+  .strict()
+  .refine((c) => !c.licenseUrl || c.license, 'licenseUrl needs a license name');
+
 export const lightLevelSchema = z.enum(['low', 'medium', 'bright_indirect', 'direct']);
 
 export const wateringCareSchema = z.object({
@@ -191,6 +207,8 @@ export const catalogEntrySchema = z
     otherNames: z.array(z.string().min(1)).optional(),
     /** Path inside the plant-images bucket, URL-encoded, e.g. "Monstera%20Deliciosa.png" */
     imagePath: z.string().min(1),
+    /** Leave out when the photo needs no credit. Update or remove it whenever imagePath changes. */
+    imageCredit: imageCreditSchema.optional(),
     wateringFrequency: z.string().min(1),
     suggestedWateringDays: z.number().int().positive(),
     lightRequirement: z.string().min(1),
@@ -257,4 +275,5 @@ export type ToxicityDetail = z.infer<typeof toxicityDetailSchema>;
 export type PetRating = z.infer<typeof petRating>;
 export type LightLevel = z.infer<typeof lightLevelSchema>;
 export type CatalogSource = z.infer<typeof sourceSchema>;
+export type ImageCredit = z.infer<typeof imageCreditSchema>;
 export type ReviewFlag = z.infer<typeof reviewFlagSchema>;

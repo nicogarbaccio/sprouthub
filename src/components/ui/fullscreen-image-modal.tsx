@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { X, ZoomIn, ZoomOut, RotateCw, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import type { ImageCredit } from "@/data/catalog/schema";
 
 interface FullscreenImageModalProps {
   isOpen: boolean;
@@ -10,9 +11,25 @@ interface FullscreenImageModalProps {
   imageSrc: string;
   imageAlt: string;
   plantName?: string;
-  imageSource?: string;
+  /** Credit for this exact photo; no caption is shown without one */
+  imageCredit?: ImageCredit;
   className?: string;
 }
+
+/** Part of the photo credit, linked when there's somewhere to link to */
+const CreditText = ({ href, children }: { href?: string; children: React.ReactNode }) =>
+  href ? (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="underline underline-offset-2 hover:text-white/80"
+    >
+      {children}
+    </a>
+  ) : (
+    <>{children}</>
+  );
 
 /**
  * FullscreenImageModal Component
@@ -23,6 +40,7 @@ interface FullscreenImageModalProps {
  * - Zoom in/out functionality
  * - Image rotation
  * - Download option
+ * - Photo credit caption, when the photo has one
  * - Keyboard navigation (Escape to close)
  * - Touch/click outside to close
  * - Accessible with proper focus management
@@ -44,13 +62,18 @@ const FullscreenImageModal: React.FC<FullscreenImageModalProps> = ({
   imageSrc,
   imageAlt,
   plantName,
-  imageSource,
+  imageCredit,
   className,
 }) => {
   const [scale, setScale] = React.useState(1);
   const [rotation, setRotation] = React.useState(0);
   const [lastTap, setLastTap] = React.useState(0);
   const [showMobileHint, setShowMobileHint] = React.useState(false);
+  const [imageFailed, setImageFailed] = React.useState(false);
+
+  useEffect(() => {
+    setImageFailed(false);
+  }, [isOpen, imageSrc]);
 
   // Reset zoom and rotation when modal opens
   useEffect(() => {
@@ -197,11 +220,6 @@ const FullscreenImageModal: React.FC<FullscreenImageModalProps> = ({
               >
                 {plantName}
               </h2>
-              {imageSource && (
-                <p className="text-white/70 text-xs mt-0.5 max-w-[200px] truncate">
-                  Source: {imageSource}
-                </p>
-              )}
             </div>
           )}
         </div>
@@ -295,6 +313,7 @@ const FullscreenImageModal: React.FC<FullscreenImageModalProps> = ({
             alt={imageAlt}
             className="max-w-[85vw] max-h-[75vh] sm:max-w-[70vw] sm:max-h-[65vh] object-contain rounded-lg shadow-2xl"
             onError={(e) => {
+              setImageFailed(true);
               const target = e.target as HTMLImageElement;
               target.src =
                 "https://images.unsplash.com/photo-1509316975850-ff9c5deb0cd9?w=400&h=300&fit=crop";
@@ -303,29 +322,39 @@ const FullscreenImageModal: React.FC<FullscreenImageModalProps> = ({
         </div>
       </div>
 
-      {/* Instructions - desktop */}
+      {/* Hints and photo credit */}
       <div
-        className="absolute bottom-4 left-1/2 transform -translate-x-1/2 hidden sm:flex flex-col items-center gap-2"
-        onClick={(e) => e.stopPropagation()}
+        className="absolute inset-x-0 bottom-[max(1rem,var(--safe-area-bottom))] z-10 flex flex-col items-center gap-2 px-4 pointer-events-none"
       >
-        <div className="bg-black/50 text-white text-xs px-3 py-2 rounded-full backdrop-blur-sm">
+        <div className="hidden sm:block bg-black/50 text-white text-xs px-3 py-2 rounded-full backdrop-blur-sm">
           Press <kbd className="bg-white/20 px-1 rounded">Esc</kbd> to close •
           <kbd className="bg-white/20 px-1 rounded mx-1">+/-</kbd> to zoom •
           <kbd className="bg-white/20 px-1 rounded">R</kbd> to rotate
         </div>
-      </div>
 
-      {/* Mobile hint */}
-      {showMobileHint && (
-        <div
-          className="absolute bottom-4 left-1/2 transform -translate-x-1/2 sm:hidden flex flex-col items-center gap-2 w-full px-4"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="bg-black/70 text-white text-sm px-4 py-2 rounded-full backdrop-blur-sm animate-fade-in whitespace-nowrap">
+        {showMobileHint && (
+          <div className="sm:hidden bg-black/70 text-white text-sm px-4 py-2 rounded-full backdrop-blur-sm animate-fade-in whitespace-nowrap">
             Double tap to zoom • Tap outside to close
           </div>
-        </div>
-      )}
+        )}
+
+        {/* The fallback shown on error isn't the credited photo */}
+        {imageCredit && !imageFailed && (
+          <p
+            className="pointer-events-auto max-w-full break-words text-center bg-black/70 text-white text-xs px-3 py-1.5 rounded-xl"
+            onClick={(e) => e.stopPropagation()}
+            data-testid="image-credit"
+          >
+            Photo: <CreditText href={imageCredit.sourceUrl}>{imageCredit.author}</CreditText>
+            {imageCredit.license && (
+              <>
+                {" · "}
+                <CreditText href={imageCredit.licenseUrl}>{imageCredit.license}</CreditText>
+              </>
+            )}
+          </p>
+        )}
+      </div>
     </div>
   );
 

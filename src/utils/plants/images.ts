@@ -1,4 +1,5 @@
 import { plantSummaries as allPlants } from "@/data/plantSummaries";
+import type { ImageCredit } from "@/data/catalog/schema";
 
 /**
  * Find a plant in the catalog by name (case-insensitive, fuzzy match)
@@ -63,6 +64,18 @@ export function getPlantImageUrl(
 
   // Fall back to the generic image
   return fallback;
+}
+
+/**
+ * Get the photo credit for an image. Looked up by URL rather than by plant, so a user's own
+ * photo of a catalog plant is never credited to the catalog's photographer.
+ */
+export function getImageCredit(
+  imageUrl: string | null | undefined,
+  catalog: { image: string; imageCredit?: ImageCredit }[] = allPlants
+): ImageCredit | undefined {
+  if (!imageUrl) return undefined;
+  return catalog.find((p) => p.image === imageUrl && p.imageCredit)?.imageCredit;
 }
 
 /**

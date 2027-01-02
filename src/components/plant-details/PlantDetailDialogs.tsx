@@ -23,6 +23,7 @@ import type { PostponeResult } from "@/utils/watering/postponeWatering";
 import EditPlantDialog from "@/components/EditPlantDialog";
 import WateringHistoryDialog from "@/components/WateringHistoryDialog";
 import FullscreenImageModal from "@/components/ui/fullscreen-image-modal";
+import { getImageCredit } from "@/utils/plants/images";
 import { JournalModal } from "@/components/journal/JournalModal";
 import { RepottingDialog } from "@/components/plant-details/RepottingDialog";
 import { PatternSuggestionsDialog } from "@/components/watering-patterns";
@@ -160,6 +161,7 @@ const PlantDetailDialogs = ({
         isOpen={showFullscreenImage}
         onClose={onFullscreenImageClose}
         imageSrc={imageSrc}
+        imageCredit={getImageCredit(imageSrc)}
         imageAlt={plant.nickname}
         plantName={plant.nickname}
       />

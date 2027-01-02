@@ -2,6 +2,7 @@ import WaterConfirmationDialog from "@/components/WaterConfirmationDialog";
 import PostponeConfirmationDialog, { type PostponeChoice } from "@/components/PostponeConfirmationDialog";
 import type { PostponeResult } from "@/utils/watering/postponeWatering";
 import FullscreenImageModal from "@/components/ui/fullscreen-image-modal";
+import { getImageCredit } from "@/utils/plants/images";
 import { PatternSuggestionsDialog } from "@/components/watering-patterns";
 import PatternTipsModal from "@/components/watering-patterns/PatternTipsModal";
 import { JournalModal } from "@/components/journal/JournalModal";
@@ -106,6 +107,7 @@ export function PlantCardDialogs({
         isOpen={showFullscreenImage}
         onClose={onFullscreenImageClose}
         imageSrc={image}
+        imageCredit={getImageCredit(image)}
         imageAlt={name}
         plantName={name}
       />
